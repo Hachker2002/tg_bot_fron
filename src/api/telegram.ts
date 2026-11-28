@@ -33,16 +33,18 @@ export function sendTelegramCodeApi(payload: {
     apiHash: string;
     phone: string;
 }) {
-    return apiRequest<{ phoneCodeHash?: string; message?: string }>(
-        "/api/telegram/send-code",
-        {
-            method: "POST",
-            body: JSON.stringify(payload),
-        }
-    );
+    return apiRequest<{
+        loginKey?: string;
+        phoneCodeHash?: string;
+        message?: string;
+    }>("/api/telegram/send-code", {
+        method: "POST",
+        body: JSON.stringify(payload),
+    });
 }
 
 export function verifyTelegramCodeApi(payload: {
+    loginKey?: string;
     apiId: number;
     apiHash: string;
     phone: string;
@@ -50,13 +52,15 @@ export function verifyTelegramCodeApi(payload: {
     phoneCodeHash?: string;
     password?: string;
 }) {
-    return apiRequest<{ message?: string; connected?: boolean }>(
-        "/api/telegram/verify-code",
-        {
-            method: "POST",
-            body: JSON.stringify(payload),
-        }
-    );
+    return apiRequest<{
+        ok?: boolean;
+        connected?: boolean;
+        message?: string;
+        needPassword?: boolean;
+    }>("/api/telegram/verify-code", {
+        method: "POST",
+        body: JSON.stringify(payload),
+    });
 }
 
 export function getTelegramDialogsApi(payload?: TelegramDialogsPayload) {
