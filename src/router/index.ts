@@ -17,6 +17,12 @@ const router = createRouter({
                 { path: "", name: "dashboard", component: DashboardView },
                 { path: "tasks", name: "tasks", component: () => import("../views/TasksView.vue") },
                 { path: "telegram", name: "telegram", component: TelegramConnectView },
+                {
+                    path: "admin",
+                    name: "admin",
+                    component: () => import("../admin/AdminView.vue"),
+                    meta: { requiresAuth: true, requiresAdmin: true },
+                },
             ],
         },
     ],
@@ -35,6 +41,13 @@ router.beforeEach(async (to) => {
 
     if (to.meta.guestOnly && auth.state.token) {
         return { name: "dashboard" };
+    }
+
+    if (to.meta.requiresAdmin) {
+        const role = String(auth.state.user?.role || "").toLowerCase();
+        if (role !== "admin") {
+            return { name: "dashboard" };
+        }
     }
 
     return true;

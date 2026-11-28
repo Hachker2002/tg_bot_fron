@@ -10,15 +10,13 @@
           v-if="tasks.length > 0"
           type="button"
           class="primary-btn"
-          @click="showCreateForm = !showCreateForm"
+          @click="toggleCreateForm"
       >
         {{ showCreateForm ? "Formani yopish" : "+ E'lon joylash" }}
       </button>
     </div>
 
     <div v-if="tasks.length === 0 || showCreateForm" class="card">
-      <h3>Yangi e'lon yaratish</h3>
-
       <form class="form" @submit.prevent="onCreateAd">
         <div class="grid-2">
           <div class="field-col">
@@ -65,6 +63,8 @@
 
             <div v-if="showTargetPicker" class="target-dropdown">
               <div class="target-picker-head">
+                <h3>Yangi e'lon yaratish</h3>
+
                 <span>
                   {{ planLabel }} · Tanlangan:
                   <b>{{ selectedTargets.length }}</b> / <b>{{ maxSelectable }}</b>
@@ -128,25 +128,14 @@
           </div>
         </div>
 
-        <div class="grid-2">
-          <div class="field-col">
-            <label>Asosiy e'lon matni</label>
-            <textarea
-                v-model="message"
-                rows="5"
-                required
-                placeholder="E'lon matnini kiriting..."
-            ></textarea>
-          </div>
-
-          <div class="field-col">
-            <label>Qo'shimcha / muqobil matn (ixtiyoriy)</label>
-            <textarea
-                v-model="altMessage"
-                rows="5"
-                placeholder="Masalan: oxirgi xabar 'salom' bo'lsa yuboriladigan matn yoki izoh..."
-            ></textarea>
-          </div>
+        <div class="field-col">
+          <label>Asosiy e'lon matni</label>
+          <textarea
+              v-model="message"
+              rows="5"
+              required
+              placeholder="E'lon matnini kiriting..."
+          ></textarea>
         </div>
 
         <div class="grid-2">
@@ -206,7 +195,6 @@
         </div>
 
         <p v-if="errorMsg" class="error">{{ errorMsg }}</p>
-        <p v-if="successMsg" class="success">{{ successMsg }}</p>
 
         <div class="actions">
           <button type="submit" class="primary-btn" :disabled="submitting">
@@ -219,7 +207,18 @@
     <div v-if="loadingTasks" class="empty-card">E'lonlar yuklanmoqda...</div>
 
     <div v-else-if="tasks.length > 0" class="tasks-list">
-      <div v-for="task in tasks" :key="task._id || task.id" class="card task-card">
+      <div
+          v-for="task in tasks"
+          :key="task._id || task.id"
+          class="card task-card"
+      >
+        <p
+            v-if="createdTaskId && String(task._id || task.id) === createdTaskId"
+            class="success card-created-badge"
+        >
+          E'lon yaratildi!
+        </p>
+
         <div class="task-top">
           <div>
             <h4>{{ task.title || "Nomsiz e'lon" }}</h4>
@@ -244,9 +243,6 @@
         </div>
 
         <p class="task-msg">{{ task.message }}</p>
-        <p v-if="task.altMessage" class="task-alt">
-          <b>Qo'shimcha matn:</b> {{ task.altMessage }}
-        </p>
 
         <div v-if="getTaskImages(task).length > 0" class="task-thumbs">
           <img
@@ -313,7 +309,6 @@ interface TaskItem {
   title?: string;
   groupId: string;
   message: string;
-  altMessage?: string;
   intervalSec: number;
   isActive?: boolean;
   images?: string[];
@@ -356,11 +351,11 @@ const tasks = ref<TaskItem[]>([]);
 const loadingTasks = ref(false);
 const showCreateForm = ref(false);
 const deletingId = ref<string | null>(null);
+const createdTaskId = ref<string | null>(null);
 
 const title = ref("");
 const groupId = ref("");
 const message = ref("");
-const altMessage = ref("");
 
 const currentPlan = ref<PlanType>("pro");
 const apiLimit = ref<number | null>(null);
@@ -443,10 +438,15 @@ const filteredTargets = computed(() => {
 const imagePreviews = ref<ImagePreviewItem[]>([]);
 const submitting = ref(false);
 const errorMsg = ref("");
-const successMsg = ref("");
 
 let browseDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let latestRequestId = 0;
+
+function toggleCreateForm() {
+  showCreateForm.value = !showCreateForm.value;
+  createdTaskId.value = null;
+  errorMsg.value = "";
+}
 
 function validateInterval(): boolean {
   const val = Number(intervalMin.value);
@@ -716,10 +716,12 @@ async function fetchTasks() {
     tasks.value = list;
     if (tasks.value.length === 0) {
       showCreateForm.value = true;
+      createdTaskId.value = null;
     }
   } catch {
     tasks.value = [];
     showCreateForm.value = true;
+    createdTaskId.value = null;
   } finally {
     loadingTasks.value = false;
   }
@@ -759,7 +761,7 @@ function clearImages() {
 
 async function onCreateAd() {
   errorMsg.value = "";
-  successMsg.value = "";
+  createdTaskId.value = null;
 
   enforceSelectionLimit();
   const finalTargets = selectedTargets.value.slice(0, maxSelectable.value);
@@ -783,7 +785,6 @@ async function onCreateAd() {
     if (title.value.trim()) formData.append("title", title.value.trim());
     formData.append("groupId", effectiveSource);
     formData.append("message", message.value);
-    formData.append("altMessage", altMessage.value);
     formData.append("intervalSec", String(intervalInSec));
 
     if (finalTargets.length > 0) {
@@ -794,16 +795,17 @@ async function onCreateAd() {
       formData.append("images", item.file);
     }
 
-    await apiRequest("/api/tasks", {
+    const createdRes = await apiRequest<any>("/api/tasks", {
       method: "POST",
       body: formData,
     });
 
-    successMsg.value = "E'lon muvaffaqiyatli yaratildi!";
+    const newTask = createdRes?.task || createdRes?.data || createdRes;
+    createdTaskId.value = newTask?._id || newTask?.id ? String(newTask._id || newTask.id) : null;
+
     title.value = "";
     groupId.value = "";
     message.value = "";
-    altMessage.value = "";
     intervalMin.value = minIntervalMin.value;
     intervalError.value = "";
     clearSelectedTargets();
@@ -824,13 +826,15 @@ async function onDeleteTask(id: string) {
   if (!id) return;
   deletingId.value = id;
   errorMsg.value = "";
+  if (createdTaskId.value === id) {
+    createdTaskId.value = null;
+  }
   try {
     const token = localStorage.getItem("token");
     await apiRequest(`/api/tasks/${id}`, {
       method: "DELETE",
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
-    console.log(id);
     await fetchTasks();
   } catch (err) {
     errorMsg.value =
@@ -839,6 +843,7 @@ async function onDeleteTask(id: string) {
     deletingId.value = null;
   }
 }
+
 onMounted(() => {
   validateInterval();
   void fetchTasks();
@@ -1196,6 +1201,15 @@ textarea {
   gap: 10px;
 }
 
+.card-created-badge {
+  align-self: flex-start;
+  background: #dcfce7;
+  color: #15803d;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
 .task-top {
   display: flex;
   justify-content: space-between;
@@ -1253,36 +1267,18 @@ textarea {
   color: #111827;
 }
 
-.task-alt {
-  margin: 0;
-  font-size: 13px;
-  color: #4b5563;
-  background: #f9fafb;
-  padding: 8px 12px;
-  border-radius: 8px;
-}
-
 .task-thumbs {
   display: flex;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
 }
 
 .task-thumbs img {
-  width: 76px;
-  height: 76px;
+  width: 84px;
+  height: 84px;
   object-fit: cover;
   border-radius: 8px;
   border: 1px solid #e5e7eb;
-}
-
-.empty-card {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  padding: 20px;
-  text-align: center;
-  color: #6b7280;
 }
 
 .error {
@@ -1293,14 +1289,17 @@ textarea {
 
 .success {
   color: #15803d;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   margin: 0;
 }
 
-@media (max-width: 768px) {
-  .grid-2 {
-    grid-template-columns: 1fr;
-  }
+.empty-card {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 20px;
+  color: #6b7280;
+  font-size: 14px;
 }
 </style>
