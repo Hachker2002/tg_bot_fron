@@ -1,4 +1,8 @@
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:4000";
+const rawApiUrl = String(import.meta.env.VITE_API_URL || "http://localhost:4000").trim();
+export const API_BASE =
+    rawApiUrl
+        .replace(/^\[+|\]+$/g, "")
+        .replace(/\/+$/, "") || "http://localhost:4000";
 
 export async function apiRequest<T>(
     path: string,
@@ -15,7 +19,8 @@ export async function apiRequest<T>(
         headers.set("Content-Type", "application/json");
     }
 
-    const res = await fetch(`${API_BASE}${path}`, {
+    const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+    const res = await fetch(`${API_BASE}${normalizedPath}`, {
         ...options,
         headers,
     });

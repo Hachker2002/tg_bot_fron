@@ -63,12 +63,13 @@
 
             <div v-if="showTargetPicker" class="target-dropdown">
               <div class="target-picker-head">
-                <h3>Yangi e'lon yaratish</h3>
-
-                <span>
-                  {{ planLabel }} · Tanlangan:
-                  <b>{{ selectedTargets.length }}</b> / <b>{{ maxSelectable }}</b>
-                </span>
+                <div>
+                  <h3>Manzillarni tanlash</h3>
+                  <span class="picker-meta">
+                    {{ planLabel }} · Tanlangan:
+                    <b>{{ selectedTargets.length }}</b> / <b>{{ maxSelectable }}</b>
+                  </span>
+                </div>
                 <div class="picker-actions">
                   <button
                       v-if="selectedTargets.length > 0"
@@ -223,8 +224,18 @@
           <div>
             <h4>{{ task.title || "Nomsiz e'lon" }}</h4>
             <p class="task-meta">
-              Manzil: <code>{{ task.groupId }}</code> · Oraliq: <b>{{ formatTaskIntervalMin(task.intervalSec) }} daqiqa</b>
+              Oraliq: <b>{{ formatTaskIntervalMin(task.intervalSec) }} daqiqa</b> ·
+              Qabul qiluvchilar: <b>{{ getTaskTargetLabels(task).length }} ta</b>
             </p>
+            <div class="task-targets">
+              <span
+                  v-for="(targetLabel, idx) in getTaskTargetLabels(task)"
+                  :key="targetLabel + idx"
+                  class="target-chip"
+              >
+                {{ targetLabel }}
+              </span>
+            </div>
           </div>
 
           <div class="task-actions">
@@ -233,12 +244,67 @@
             </span>
             <button
                 type="button"
+                class="edit-btn"
+                @click="startEditTask(task)"
+            >
+              Tahrirlash
+            </button>
+            <button
+                type="button"
                 class="danger-btn"
                 :disabled="deletingId === (task._id || task.id)"
                 @click="onDeleteTask(String(task._id || task.id))"
             >
               {{ deletingId === (task._id || task.id) ? "O'chirilmoqda..." : "O'chirish" }}
             </button>
+          </div>
+        </div>
+
+        <div v-if="editingTaskId === String(task._id || task.id)" class="edit-box">
+          <input
+              v-model.trim="editForm.title"
+              type="text"
+              class="edit-input"
+              placeholder="E'lon sarlavhasi"
+          />
+
+          <textarea
+              v-model="editForm.message"
+              rows="4"
+              class="edit-textarea"
+              placeholder="E'lon matni"
+          />
+
+          <div class="edit-row">
+            <label class="edit-label">
+              Oraliq (daqiqa):
+              <input
+                  v-model.number="editForm.intervalMin"
+                  type="number"
+                  :min="minIntervalMin"
+                  :max="maxIntervalMin"
+                  class="edit-num"
+              />
+            </label>
+
+            <div class="edit-actions">
+              <button
+                  type="button"
+                  class="save-btn"
+                  :disabled="savingEdit"
+                  @click="saveEditTask(String(task._id || task.id))"
+              >
+                {{ savingEdit ? "Saqlanmoqda..." : "Saqlash" }}
+              </button>
+              <button
+                  type="button"
+                  class="cancel-btn"
+                  :disabled="savingEdit"
+                  @click="cancelEditTask"
+              >
+                Bekor qilish
+              </button>
+            </div>
           </div>
         </div>
 
@@ -258,16 +324,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { apiRequest } from "../api/http";
 import { getTelegramDialogsApi } from "../api/telegram";
+import { getMeApi } from "../api/auth";
 
 type PlanType = "free" | "pro" | "ultra";
 type TargetKind = "user" | "group" | "channel";
 
 interface TargetItem {
   id: string;
-  kind: TargetKind;
+  kind?: TargetKind;
   title?: string;
 }
 
@@ -308,6 +375,7 @@ interface TaskItem {
   id?: string;
   title?: string;
   groupId: string;
+  targets?: Array<TargetItem | string>;
   message: string;
   intervalSec: number;
   isActive?: boolean;
@@ -317,8 +385,8 @@ interface TaskItem {
 }
 
 const PLAN_CONFIGS: Record<PlanType, TariffConfig> = {
-  free: { maxSelectable: 1, minIntervalSec: 600, maxIntervalSec: 3600 },
-  pro: { maxSelectable: 10, minIntervalSec: 120, maxIntervalSec: 3600 },
+  free: { maxSelectable: 1, minIntervalSec: 120, maxIntervalSec: 3600 },
+  pro: { maxSelectable: 10, minIntervalSec: 60, maxIntervalSec: 3600 },
   ultra: { maxSelectable: 25, minIntervalSec: 60, maxIntervalSec: 3600 },
 };
 
@@ -347,11 +415,45 @@ function formatTaskIntervalMin(intervalSec: number): number {
   return Math.max(1, Math.round(sec / 60));
 }
 
+function getTaskTargetLabels(task: TaskItem): string[] {
+  const labels: string[] = [];
+
+  if (Array.isArray(task.targets) && task.targets.length > 0) {
+    for (const t of task.targets) {
+      if (typeof t === "string") {
+        if (t.trim()) labels.push(t.trim());
+      } else if (t && typeof t === "object") {
+        const name = String(t.title || "").trim();
+        const id = String(t.id || "").trim();
+        if (name && id && name !== id) {
+          labels.push(`${name} (${id})`);
+        } else if (name || id) {
+          labels.push(name || id);
+        }
+      }
+    }
+  }
+
+  if (labels.length === 0 && task.groupId) {
+    labels.push(String(task.groupId).trim());
+  }
+
+  return Array.from(new Set(labels));
+}
+
 const tasks = ref<TaskItem[]>([]);
 const loadingTasks = ref(false);
 const showCreateForm = ref(false);
 const deletingId = ref<string | null>(null);
 const createdTaskId = ref<string | null>(null);
+
+const editingTaskId = ref<string | null>(null);
+const savingEdit = ref(false);
+const editForm = reactive({
+  title: "",
+  message: "",
+  intervalMin: 2,
+});
 
 const title = ref("");
 const groupId = ref("");
@@ -430,7 +532,7 @@ const filteredTargets = computed(() => {
   return targetItems.value.filter((item) => {
     const idMatch = item.id.toLowerCase().includes(q);
     const titleMatch = (item.title || "").toLowerCase().includes(q);
-    const kindMatch = `${item.kind} ${kindLabel(item.kind)}`.toLowerCase().includes(q);
+    const kindMatch = `${item.kind || ""} ${kindLabel(item.kind || "user")}`.toLowerCase().includes(q);
     return idMatch || titleMatch || kindMatch;
   });
 });
@@ -441,12 +543,6 @@ const errorMsg = ref("");
 
 let browseDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let latestRequestId = 0;
-
-function toggleCreateForm() {
-  showCreateForm.value = !showCreateForm.value;
-  createdTaskId.value = null;
-  errorMsg.value = "";
-}
 
 function validateInterval(): boolean {
   const val = Number(intervalMin.value);
@@ -465,6 +561,89 @@ function validateInterval(): boolean {
 
   intervalError.value = "";
   return true;
+}
+
+async function fetchCurrentUserPlan() {
+  try {
+    const me = await getMeApi();
+    const rawPlan =
+        me?.plan ||
+        me?.user?.plan ||
+        (me as any)?.data?.plan ||
+        (me as any)?.data?.user?.plan;
+    const parsed = normalizePlan(rawPlan);
+    if (parsed) {
+      currentPlan.value = parsed;
+      intervalMin.value = minIntervalMin.value;
+      validateInterval();
+    }
+  } catch {
+    // /api/auth/me ishlamasa, browse javobidan yangilanadi
+  }
+}
+
+function toggleCreateForm() {
+  showCreateForm.value = !showCreateForm.value;
+  createdTaskId.value = null;
+  editingTaskId.value = null;
+  errorMsg.value = "";
+}
+
+function startEditTask(task: TaskItem) {
+  errorMsg.value = "";
+  editingTaskId.value = String(task._id || task.id);
+  editForm.title = String(task.title || "");
+  editForm.message = String(task.message || "");
+  editForm.intervalMin = formatTaskIntervalMin(task.intervalSec);
+}
+
+function cancelEditTask() {
+  editingTaskId.value = null;
+}
+
+async function saveEditTask(taskId: string) {
+  if (!editForm.message.trim()) {
+    errorMsg.value = "E'lon matni bo'sh bo'lmasligi kerak.";
+    return;
+  }
+
+  savingEdit.value = true;
+  errorMsg.value = "";
+  try {
+    const safeMin = Math.max(
+        minIntervalMin.value,
+        Math.min(maxIntervalMin.value, Number(editForm.intervalMin) || minIntervalMin.value)
+    );
+    const intervalInSec = Math.round(safeMin * 60);
+
+    const res = await apiRequest<{ task?: TaskItem }>(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        title: editForm.title.trim(),
+        message: editForm.message,
+        intervalSec: intervalInSec,
+      }),
+    });
+
+    const idx = tasks.value.findIndex((t) => String(t._id || t.id) === taskId);
+    if (idx !== -1 && res?.task) {
+      tasks.value[idx] = res.task;
+    } else if (idx !== -1) {
+      tasks.value[idx] = {
+        ...tasks.value[idx],
+        title: editForm.title.trim(),
+        message: editForm.message,
+        intervalSec: intervalInSec,
+      };
+    }
+
+    editingTaskId.value = null;
+  } catch (err) {
+    errorMsg.value =
+        err instanceof Error ? err.message : "E'lonni tahrirlashda xatolik yuz berdi";
+  } finally {
+    savingEdit.value = false;
+  }
 }
 
 function enforceSelectionLimit() {
@@ -498,7 +677,7 @@ function focusComboInput() {
   comboInputEl.value?.focus();
 }
 
-function kindLabel(kind: TargetKind): string {
+function kindLabel(kind?: TargetKind): string {
   if (kind === "channel") return "Kanal";
   if (kind === "group") return "Guruh";
   return "Odam";
@@ -829,6 +1008,9 @@ async function onDeleteTask(id: string) {
   if (createdTaskId.value === id) {
     createdTaskId.value = null;
   }
+  if (editingTaskId.value === id) {
+    editingTaskId.value = null;
+  }
   try {
     const token = localStorage.getItem("token");
     await apiRequest(`/api/tasks/${id}`, {
@@ -845,6 +1027,7 @@ async function onDeleteTask(id: string) {
 }
 
 onMounted(() => {
+  void fetchCurrentUserPlan();
   validateInterval();
   void fetchTasks();
   document.addEventListener("click", handleOutsideClick);
@@ -861,36 +1044,41 @@ onBeforeUnmount(() => {
 .tasks-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
 .page-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 
 .page-head h2 {
   margin: 0;
+  font-size: 22px;
+  color: #0f172a;
 }
 
 .sub {
   margin: 4px 0 0;
-  color: #6b7280;
+  color: #64748b;
   font-size: 14px;
 }
 
 .card {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
   padding: 20px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
 }
 
 .card h3 {
-  margin: 0 0 16px;
+  margin: 0;
+  font-size: 15px;
+  color: #0f172a;
 }
 
 .form {
@@ -905,6 +1093,12 @@ onBeforeUnmount(() => {
   gap: 16px;
 }
 
+@media (max-width: 768px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
 .field-col {
   min-width: 0;
 }
@@ -915,21 +1109,54 @@ onBeforeUnmount(() => {
 
 label {
   display: block;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   margin-bottom: 6px;
-  color: #374151;
+  color: #334155;
+}
+
+input[type="text"],
+input[type="number"],
+textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  font-size: 14px;
+  color: #0f172a;
+  background: #ffffff;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input[type="text"]:focus,
+input[type="number"]:focus,
+textarea:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+input[type="file"] {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  font-size: 13px;
+  background: #f8fafc;
+  box-sizing: border-box;
 }
 
 .combo-input-box {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   min-height: 42px;
-  max-height: 76px;
+  max-height: 92px;
   overflow: auto;
   padding: 6px 10px;
-  border: 1px solid #d1d5db;
+  border: 1px solid #cbd5e1;
   border-radius: 10px;
   background: #fff;
   box-sizing: border-box;
@@ -938,67 +1165,40 @@ label {
 
 .combo-input-box:focus-within {
   border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
 .in-input-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  background: #dbeafe;
-  color: #1e40af;
+  gap: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 3px 9px;
   font-size: 12px;
   font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 999px;
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .in-chip-remove {
-  background: transparent;
   border: none;
-  color: inherit;
+  background: transparent;
+  color: #1d4ed8;
   cursor: pointer;
   padding: 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
 }
 
 .combo-text-input {
-  flex: 1 0 120px;
-  min-width: 90px;
+  flex: 1;
+  min-width: 140px;
   border: none !important;
-  outline: none;
+  box-shadow: none !important;
   padding: 2px 4px !important;
-  font-family: inherit;
   font-size: 14px;
-  background: transparent;
-  box-sizing: border-box;
-}
-
-input,
-textarea {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid #d1d5db;
-  border-radius: 10px;
-  font-family: inherit;
-  font-size: 14px;
-  box-sizing: border-box;
-}
-
-textarea {
-  resize: vertical;
-}
-
-.field-hint {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: #6b7280;
-}
-
-.field-hint-error {
-  margin-top: 6px;
+  background: transparent !important;
 }
 
 .target-dropdown {
@@ -1006,25 +1206,26 @@ textarea {
   top: calc(100% + 6px);
   left: 0;
   right: 0;
-  z-index: 40;
-  border: 1px solid #cbd5e1;
+  z-index: 30;
   background: #ffffff;
+  border: 1px solid #cbd5e1;
   border-radius: 12px;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+  padding: 14px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12);
 }
 
 .target-picker-head {
   display: flex;
+  align-items: flex-start;
   justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.picker-meta {
   font-size: 12px;
-  color: #334155;
+  color: #64748b;
 }
 
 .picker-actions {
@@ -1032,118 +1233,129 @@ textarea {
   gap: 10px;
 }
 
-.link-btn {
-  background: transparent;
+.link-btn,
+.link-danger {
   border: none;
-  color: #2563eb;
+  background: transparent;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   padding: 0;
 }
 
-.picker-empty {
-  font-size: 13px;
-  color: #6b7280;
-  padding: 8px 4px;
+.link-btn {
+  color: #2563eb;
+}
+
+.link-danger {
+  color: #dc2626;
 }
 
 .target-list {
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 10px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 150px;
-  overflow: auto;
-  padding-right: 2px;
 }
 
 .target-option {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #f1f5f9;
   cursor: pointer;
-  font-size: 13px;
-  white-space: nowrap;
-  min-width: 0;
+  margin-bottom: 0;
 }
 
-.target-option input[type="checkbox"] {
-  width: auto;
-  margin: 0;
-  flex-shrink: 0;
+.target-option:hover {
+  background: #f8fafc;
 }
 
 .target-option.checked {
-  border-color: #2563eb;
   background: #eff6ff;
+  border-color: #bfdbfe;
 }
 
 .target-option.disabled {
-  opacity: 0.5;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
 .target-kind {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   padding: 2px 7px;
   border-radius: 999px;
   background: #e2e8f0;
-  color: #1e293b;
-  flex-shrink: 0;
+  color: #334155;
 }
 
 .target-title {
-  flex: 1 0 auto;
-  font-weight: 500;
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
   color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .target-id {
   font-size: 11px;
   color: #64748b;
-  flex-shrink: 0;
+}
+
+.picker-empty,
+.empty-card {
+  padding: 20px;
+  text-align: center;
+  color: #64748b;
+  font-size: 14px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+}
+
+.field-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.field-hint-error {
+  margin: 6px 0 0;
+  font-size: 12px;
 }
 
 .preview-section {
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 10px;
   padding: 12px;
-  background: #f9fafb;
+  background: #f8fafc;
 }
 
 .preview-head {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
   font-size: 13px;
   font-weight: 600;
   margin-bottom: 10px;
 }
 
-.link-danger {
-  background: transparent;
-  border: none;
-  color: #dc2626;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-}
-
 .preview-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
   gap: 10px;
 }
 
 .preview-item {
   position: relative;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   overflow: hidden;
   background: #fff;
@@ -1151,7 +1363,7 @@ textarea {
 
 .preview-item img {
   width: 100%;
-  height: 96px;
+  height: 84px;
   object-fit: cover;
   display: block;
 }
@@ -1164,35 +1376,52 @@ textarea {
   height: 22px;
   border-radius: 999px;
   border: none;
-  background: rgba(17, 24, 39, 0.78);
+  background: rgba(15, 23, 42, 0.72);
   color: #fff;
-  cursor: pointer;
   font-size: 12px;
+  cursor: pointer;
 }
 
 .img-name {
-  padding: 5px 6px;
+  padding: 4px 6px;
   font-size: 11px;
-  color: #4b5563;
+  color: #475569;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
 .primary-btn {
-  padding: 11px 18px;
-  background: #2563eb;
-  color: #fff;
-  border: none;
+  padding: 9px 16px;
   border-radius: 10px;
+  border: none;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.primary-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.primary-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .tasks-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .task-card {
@@ -1203,50 +1432,88 @@ textarea {
 
 .card-created-badge {
   align-self: flex-start;
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
   background: #dcfce7;
   color: #15803d;
-  padding: 4px 10px;
-  border-radius: 8px;
-  font-size: 13px;
 }
 
 .task-top {
   display: flex;
-  justify-content: space-between;
   align-items: flex-start;
+  justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
 }
 
 .task-top h4 {
   margin: 0;
-  font-size: 16px;
+  font-size: 17px;
+  color: #0f172a;
 }
 
 .task-meta {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #6b7280;
+  color: #64748b;
+}
+
+.task-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.target-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
 }
 
 .task-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .status-badge {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 10px;
+  padding: 5px 10px;
   border-radius: 999px;
-  background: #f3f4f6;
-  color: #4b5563;
+  font-size: 12px;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #475569;
 }
 
 .status-badge.active {
   background: #dcfce7;
   color: #15803d;
+}
+
+.edit-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.edit-btn:hover {
+  background: #dbeafe;
 }
 
 .danger-btn {
@@ -1260,46 +1527,121 @@ textarea {
   cursor: pointer;
 }
 
-.task-msg {
-  margin: 0;
-  white-space: pre-line;
-  font-size: 14px;
-  color: #111827;
+.danger-btn:hover:not(:disabled) {
+  background: #fee2e2;
 }
 
-.task-thumbs {
+.danger-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.edit-box {
+  margin-top: 4px;
+  padding: 14px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.edit-num {
+  width: 110px !important;
+  margin-left: 8px;
+  display: inline-block;
+}
+
+.edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   flex-wrap: wrap;
+}
+
+.edit-label {
+  margin-bottom: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.edit-actions {
+  display: flex;
   gap: 8px;
 }
 
+.save-btn {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: none;
+  background: #16a34a;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.save-btn:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.cancel-btn {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cancel-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.task-msg {
+  margin: 0;
+  font-size: 14px;
+  color: #1e293b;
+  white-space: pre-line;
+  word-break: break-word;
+}
+.task-msg {
+  margin: 0;
+  font-size: 14px;
+  color: #1e293b;
+  white-space: pre-line;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.task-thumbs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
 .task-thumbs img {
-  width: 84px;
-  height: 84px;
+  width: 96px;
+  height: 76px;
   object-fit: cover;
   border-radius: 8px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
+  display: block;
+}
+
+.success {
+  color: #15803d;
 }
 
 .error {
   color: #dc2626;
   font-size: 13px;
+  font-weight: 500;
   margin: 0;
-}
-
-.success {
-  color: #15803d;
-  font-size: 14px;
-  font-weight: 600;
-  margin: 0;
-}
-
-.empty-card {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  padding: 20px;
-  color: #6b7280;
-  font-size: 14px;
 }
 </style>
