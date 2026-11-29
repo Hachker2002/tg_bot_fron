@@ -325,7 +325,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { apiRequest } from "../api/http";
+import { API_BASE, apiRequest } from "../api/http";
 import { getTelegramDialogsApi } from "../api/telegram";
 import { getMeApi } from "../api/auth";
 
@@ -390,7 +390,6 @@ const PLAN_CONFIGS: Record<PlanType, TariffConfig> = {
   ultra: { maxSelectable: 25, minIntervalSec: 60, maxIntervalSec: 3600 },
 };
 
-const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
 
 function mapTelegramDialogToTarget(d: any): TargetItem {
   const rawType = String(d?.type || d?.kind || "").toLowerCase();
