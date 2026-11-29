@@ -31,13 +31,16 @@ export async function apiRequest<T>(
     const data = await res.json().catch(() => ({} as Record<string, unknown>));
 
     if (!res.ok) {
-        if (res.status === 401) {
+        if (res.status === 401 && !token) {
             localStorage.removeItem("token");
+            throw new Error("Token topilmadi. Qaytadan tizimga kiring.");
         }
+
         const serverMsg =
             (typeof data?.message === "string" && data.message) ||
             (typeof data?.error === "string" && data.error) ||
             "";
+
         throw new Error(serverMsg || `So'rov xatosi (${res.status})`);
     }
 

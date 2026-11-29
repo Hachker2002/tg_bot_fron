@@ -55,16 +55,8 @@
         <p v-if="errorMsg" class="error">{{ errorMsg }}</p>
 
         <div class="btn-row">
-          <button type="submit" class="primary-btn" :disabled="loading">
+          <button type="submit" class="primary-btn" :disabled="loading || disconnecting">
             {{ loading ? "Kod yuborilmoqda..." : "Kod yuborish" }}
-          </button>
-          <button
-              type="button"
-              class="secondary-btn"
-              :disabled="loading || loadingDialogs"
-              @click="onConnectWithApi"
-          >
-            {{ loadingDialogs ? "Tekshirilmoqda..." : "Faqat API bilan tekshirish" }}
           </button>
         </div>
       </form>
@@ -100,13 +92,13 @@
         <p v-if="errorMsg" class="error">{{ errorMsg }}</p>
 
         <div class="btn-row">
-          <button type="submit" class="primary-btn" :disabled="loading">
+          <button type="submit" class="primary-btn" :disabled="loading || disconnecting">
             {{ loading ? "Tasdiqlanmoqda..." : "Tasdiqlash va ulash" }}
           </button>
           <button
               type="button"
               class="secondary-btn"
-              :disabled="loading"
+              :disabled="loading || disconnecting"
               @click="resetAuthStep"
           >
             Orqaga
@@ -125,8 +117,21 @@
             <p class="sub-text" v-else-if="apiId">API ID: {{ apiId }}</p>
           </div>
           <div class="btn-row">
-            <button class="primary-btn" :disabled="loadingDialogs" @click="loadDialogs">
+            <button
+                type="button"
+                class="primary-btn"
+                :disabled="loadingDialogs || disconnecting"
+                @click="loadDialogs"
+            >
               {{ loadingDialogs ? "Tortilmoqda..." : "Ro‘yxatni yangilash" }}
+            </button>
+            <button
+                type="button"
+                class="danger-btn"
+                :disabled="loadingDialogs || disconnecting"
+                @click="onDisconnectTelegram"
+            >
+              {{ disconnecting ? "Chiqilmoqda..." : "Chiqish" }}
             </button>
           </div>
         </div>
@@ -186,6 +191,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import {
+  disconnectTelegramApi,
   getTelegramDialogsApi,
   getTelegramStatusApi,
   sendTelegramCodeApi,
@@ -208,6 +214,7 @@ const phoneCodeHash = ref("");
 
 const loading = ref(false);
 const loadingDialogs = ref(false);
+const disconnecting = ref(false);
 const errorMsg = ref("");
 
 const dialogs = ref<TelegramDialog[]>([]);
@@ -262,13 +269,31 @@ function resetAuthStep() {
   errorMsg.value = "";
 }
 
+function resetAllTelegramState() {
+  connected.value = false;
+  connectedPhone.value = "";
+  step.value = "form";
+  apiId.value = null;
+  apiHash.value = "";
+  phone.value = "";
+  code.value = "";
+  password.value = "";
+  needPassword.value = false;
+  loginKey.value = "";
+  phoneCodeHash.value = "";
+  dialogs.value = [];
+  searchQuery.value = "";
+  activeFilter.value = "all";
+  errorMsg.value = "";
+}
+
 async function checkStatus() {
   try {
     const status = await getTelegramStatusApi();
     connected.value = !!status.connected;
     connectedPhone.value = status.phone || "";
     if (connected.value) {
-      await loadDialogs();
+      await loadDialogs().catch(() => {});
     }
   } catch {
     connected.value = false;
@@ -276,17 +301,27 @@ async function checkStatus() {
 }
 
 async function onSendCode() {
-  if (!apiId.value || !apiHash.value.trim() || !phone.value.trim()) return;
+  const numericApiId = Number(apiId.value || 0);
+  const cleanHash = apiHash.value.trim();
+  const cleanPhone = phone.value.trim();
+
+  if (!numericApiId || !cleanHash || !cleanPhone) {
+    errorMsg.value = "API ID, API Hash va telefon raqamni kiriting";
+    return;
+  }
+
   errorMsg.value = "";
   loading.value = true;
   try {
     const res = await sendTelegramCodeApi({
-      apiId: Number(apiId.value),
-      apiHash: apiHash.value.trim(),
-      phone: phone.value.trim(),
+      apiId: numericApiId,
+      apiHash: cleanHash,
+      phone: cleanPhone,
     });
     loginKey.value = res.loginKey || "";
     phoneCodeHash.value = res.phoneCodeHash || "";
+    needPassword.value = false;
+    password.value = "";
     step.value = "code";
   } catch (err) {
     errorMsg.value =
@@ -297,53 +332,65 @@ async function onSendCode() {
 }
 
 async function onVerifyCode() {
-  if (!apiId.value || !apiHash.value.trim() || !phone.value.trim() || !code.value.trim()) {
+  const numericApiId = Number(apiId.value || 0);
+  const cleanHash = apiHash.value.trim();
+  const cleanPhone = phone.value.trim();
+  const cleanCode = code.value.trim();
+  const cleanPassword = password.value.trim();
+
+  if (!loginKey.value) {
+    errorMsg.value = "Kod sessiyasi topilmadi. Qayta kod yuboring";
     return;
   }
+
+  if (!cleanCode) {
+    errorMsg.value = "Telegram kodini kiriting";
+    return;
+  }
+
+  if (needPassword.value && !cleanPassword) {
+    errorMsg.value = "2FA parolni kiriting";
+    return;
+  }
+
   errorMsg.value = "";
   loading.value = true;
   try {
-    await verifyTelegramCodeApi({
+    const res: any = await verifyTelegramCodeApi({
       loginKey: loginKey.value,
-      apiId: Number(apiId.value),
-      apiHash: apiHash.value.trim(),
-      phone: phone.value.trim(),
-      code: code.value.trim(),
+      apiId: numericApiId || undefined,
+      apiHash: cleanHash || undefined,
+      phone: cleanPhone || undefined,
+      code: cleanCode,
       phoneCodeHash: phoneCodeHash.value || undefined,
-      password: password.value || undefined,
+      password: cleanPassword || undefined,
     });
+
+    if (res?.needPassword) {
+      needPassword.value = true;
+      errorMsg.value = res?.error || res?.message || "2FA parolni kiriting";
+      return;
+    }
+
+    if (res && res.ok === false) {
+      errorMsg.value = res?.error || res?.message || "Ulanish yakunlanmadi";
+      return;
+    }
+
     connected.value = true;
-    connectedPhone.value = phone.value.trim();
-    await loadDialogs();
+    connectedPhone.value = cleanPhone;
+    needPassword.value = false;
+    password.value = "";
+
+    await loadDialogs().catch(() => {});
   } catch (err: any) {
-    if (err?.needPassword || String(err?.message || "").includes("2FA")) {
+    const msg = String(err?.message || "");
+    if (err?.needPassword || msg.includes("2FA") || msg.includes("PASSWORD")) {
       needPassword.value = true;
     }
-    errorMsg.value =
-        err instanceof Error ? err.message : "Tasdiqlashda xatolik";
+    errorMsg.value = msg || "Tasdiqlashda xatolik";
   } finally {
     loading.value = false;
-  }
-}
-
-async function onConnectWithApi() {
-  if (!apiId.value || !apiHash.value.trim()) return;
-  errorMsg.value = "";
-  loadingDialogs.value = true;
-  try {
-    const payload = {
-      apiId: Number(apiId.value),
-      apiHash: apiHash.value.trim(),
-    };
-    const res = await getTelegramDialogsApi(payload);
-    dialogs.value = Array.isArray(res) ? res : res.dialogs || [];
-    connected.value = true;
-  } catch (err) {
-    connected.value = false;
-    errorMsg.value =
-        err instanceof Error ? err.message : "Ma'lumotlarni tortishda xatolik";
-  } finally {
-    loadingDialogs.value = false;
   }
 }
 
@@ -359,6 +406,20 @@ async function loadDialogs() {
     throw err;
   } finally {
     loadingDialogs.value = false;
+  }
+}
+
+async function onDisconnectTelegram() {
+  disconnecting.value = true;
+  errorMsg.value = "";
+  try {
+    await disconnectTelegramApi();
+    resetAllTelegramState();
+  } catch (err) {
+    errorMsg.value =
+        err instanceof Error ? err.message : "Akkauntdan chiqishda xatolik";
+  } finally {
+    disconnecting.value = false;
   }
 }
 
@@ -490,6 +551,25 @@ input:focus {
   border-radius: 10px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.danger-btn {
+  padding: 11px 16px;
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+  border-radius: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.danger-btn:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .dialogs-section {

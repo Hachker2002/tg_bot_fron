@@ -161,19 +161,23 @@
           </div>
 
           <div class="field-col">
-            <label>Rasmlar (bir nechta tanlash mumkin)</label>
+            <label>Rasmlar (maksimum {{ maxImagesAllowed }} ta)</label>
             <input
                 type="file"
                 accept="image/*"
                 multiple
                 @change="onSelectImages"
             />
+            <p v-if="imageLimitError" class="error field-hint-error">{{ imageLimitError }}</p>
+            <p v-else class="field-hint">
+              Tarif bo'yicha ruxsat etilgan rasmlar: <b>{{ imagePreviews.length }} / {{ maxImagesAllowed }}</b> ta.
+            </p>
           </div>
         </div>
 
         <div v-if="imagePreviews.length > 0" class="preview-section">
           <div class="preview-head">
-            <span>Tanlangan rasmlar ({{ imagePreviews.length }} ta)</span>
+            <span>Tanlangan rasmlar ({{ imagePreviews.length }} / {{ maxImagesAllowed }} ta)</span>
             <button type="button" class="link-danger" @click="clearImages">
               Barchasini tozalash
             </button>
@@ -329,7 +333,6 @@ import { apiRequest } from "../api/http";
 import { getTelegramDialogsApi } from "../api/telegram";
 import { getMeApi } from "../api/auth";
 
-type PlanType = "free" | "pro" | "ultra";
 type TargetKind = "user" | "group" | "channel";
 
 interface TargetItem {
@@ -338,25 +341,24 @@ interface TargetItem {
   title?: string;
 }
 
-interface TariffConfig {
-  maxSelectable: number;
-  minIntervalSec: number;
-  maxIntervalSec: number;
-}
-
 interface BrowseApiResponse {
   plan?: string;
   tariff?: string;
+  rule?: any;
+  tariffRule?: any;
   telegramConnected?: boolean;
   errorMessage?: string;
   maxSelectable?: number;
   maxTargets?: number;
+  maxTargetsPerRun?: number;
+  maxImages?: number;
   limit?: number;
   tariffLimit?: number;
   minIntervalSec?: number;
   maxIntervalSec?: number;
   minInterval?: number;
   maxInterval?: number;
+  cooldownMs?: number;
   items?: any[];
   data?: any[];
   dialogs?: any[];
@@ -384,11 +386,10 @@ interface TaskItem {
   imagePath?: string;
 }
 
-const PLAN_CONFIGS: Record<PlanType, TariffConfig> = {
-  free: { maxSelectable: 1, minIntervalSec: 120, maxIntervalSec: 3600 },
-  pro: { maxSelectable: 10, minIntervalSec: 60, maxIntervalSec: 3600 },
-  ultra: { maxSelectable: 25, minIntervalSec: 60, maxIntervalSec: 3600 },
-};
+const DEFAULT_MIN_INTERVAL_SEC = 60;
+const DEFAULT_MAX_INTERVAL_SEC = 86400;
+const DEFAULT_MAX_SELECTABLE = 1;
+const DEFAULT_MAX_IMAGES = 1;
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
 
@@ -452,73 +453,71 @@ const savingEdit = ref(false);
 const editForm = reactive({
   title: "",
   message: "",
-  intervalMin: 2,
+  intervalMin: 1,
 });
 
 const title = ref("");
 const groupId = ref("");
 const message = ref("");
 
-const currentPlan = ref<PlanType>("pro");
+const currentPlanName = ref<string>("TARIF");
 const apiLimit = ref<number | null>(null);
-const apiMinInterval = ref<number | null>(null);
-const apiMaxInterval = ref<number | null>(null);
+const apiMaxImages = ref<number | null>(null);
+const apiMinIntervalSec = ref<number | null>(null);
+const apiMaxIntervalSec = ref<number | null>(null);
 
+// API dan kelgan minimal va maksimal sekundlar (masalan: 7200s va 86400s)
 const minIntervalSec = computed(() => {
-  const fallbackMin = PLAN_CONFIGS[currentPlan.value]?.minIntervalSec ?? 60;
-  if (typeof apiMinInterval.value === "number" && apiMinInterval.value > 0) {
-    return Math.max(fallbackMin, apiMinInterval.value);
+  if (typeof apiMinIntervalSec.value === "number" && apiMinIntervalSec.value > 0) {
+    return Math.floor(apiMinIntervalSec.value);
   }
-  return fallbackMin;
+  return DEFAULT_MIN_INTERVAL_SEC;
 });
 
 const maxIntervalSec = computed(() => {
-  const fallbackMax = PLAN_CONFIGS[currentPlan.value]?.maxIntervalSec ?? 3600;
-  if (typeof apiMaxInterval.value === "number" && apiMaxInterval.value >= minIntervalSec.value) {
-    return Math.min(fallbackMax, apiMaxInterval.value);
+  if (typeof apiMaxIntervalSec.value === "number" && apiMaxIntervalSec.value > 0) {
+    return Math.max(minIntervalSec.value, Math.floor(apiMaxIntervalSec.value));
   }
-  return Math.max(fallbackMax, minIntervalSec.value);
+  return Math.max(minIntervalSec.value, DEFAULT_MAX_INTERVAL_SEC);
 });
 
-const minIntervalMin = computed(() => Math.max(1, Math.ceil(minIntervalSec.value / 60)));
-const maxIntervalMin = computed(() => Math.max(minIntervalMin.value, Math.floor(maxIntervalSec.value / 60)));
+// Sekundni aniq minutga o'tkazish
+const minIntervalMin = computed(() => Math.max(1, Math.round(minIntervalSec.value / 60)));
+const maxIntervalMin = computed(() => Math.max(minIntervalMin.value, Math.round(maxIntervalSec.value / 60)));
 
 const intervalMin = ref<number>(minIntervalMin.value);
 const intervalError = ref("");
+const imageLimitError = ref("");
 
 const sourceBoxRef = ref<HTMLElement | null>(null);
 const comboInputEl = ref<HTMLInputElement | null>(null);
 
-function normalizePlan(raw?: string): PlanType | null {
-  if (!raw) return null;
-  const p = raw.trim().toLowerCase();
-  if (p === "free" || p === "bepul") return "free";
-  if (p === "pro") return "pro";
-  if (p === "ultra" || p === "vip") return "ultra";
-  return null;
-}
-
-function extractApiLimit(res?: BrowseApiResponse): number | null {
-  if (!res) return null;
-  const candidates = [res.maxSelectable, res.maxTargets, res.limit, res.tariffLimit];
-  for (const val of candidates) {
-    if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
-      return Math.floor(val);
+function pickPositiveNumber(...values: unknown[]): number | null {
+  for (const val of values) {
+    const num = Number(val);
+    if (typeof num === "number" && Number.isFinite(num) && num > 0) {
+      return Math.floor(num);
     }
   }
   return null;
 }
 
 const maxSelectable = computed(() => {
-  const planLimit = PLAN_CONFIGS[currentPlan.value]?.maxSelectable ?? 1;
   if (typeof apiLimit.value === "number" && apiLimit.value > 0) {
-    return Math.max(1, Math.min(planLimit, Math.floor(apiLimit.value)));
+    return Math.floor(apiLimit.value);
   }
-  return Math.max(1, planLimit);
+  return DEFAULT_MAX_SELECTABLE;
+});
+
+const maxImagesAllowed = computed(() => {
+  if (typeof apiMaxImages.value === "number" && apiMaxImages.value > 0) {
+    return Math.floor(apiMaxImages.value);
+  }
+  return DEFAULT_MAX_IMAGES;
 });
 
 const isLimitReached = computed(() => selectedTargets.value.length >= maxSelectable.value);
-const planLabel = computed(() => `${currentPlan.value.toUpperCase()} (max ${maxSelectable.value})`);
+const planLabel = computed(() => `${currentPlanName.value.toUpperCase()} (max ${maxSelectable.value})`);
 
 const showTargetPicker = ref(false);
 const loadingTargets = ref(false);
@@ -545,17 +544,22 @@ let browseDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let latestRequestId = 0;
 
 function validateInterval(): boolean {
-  const val = Number(intervalMin.value);
+  const raw = Number(intervalMin.value);
   const minVal = minIntervalMin.value;
   const maxVal = maxIntervalMin.value;
 
-  if (!Number.isFinite(val) || val < minVal) {
-    intervalError.value = `Oraliq kam: tarif bo'yicha eng kami ${minVal} daqiqa bo'lishi kerak.`;
+  if (!Number.isFinite(raw)) {
+    intervalError.value = `Oraliq noto'g'ri: ${minVal} .. ${maxVal} daqiqa oralig'ida kiriting.`;
     return false;
   }
 
-  if (val > maxVal) {
-    intervalError.value = `Oraliq ko'p: tarif bo'yicha eng ko'pi ${maxVal} daqiqa bo'lishi kerak.`;
+  if (raw > maxVal) {
+    intervalError.value = `Oraliq oshdi! Tarif bo'yicha eng ko'pi ${maxVal} daqiqa mumkin.`;
+    return false;
+  }
+
+  if (raw < minVal) {
+    intervalError.value = `Oraliq kam! Tarif bo'yicha eng kami ${minVal} daqiqa bo'lishi kerak.`;
     return false;
   }
 
@@ -563,22 +567,109 @@ function validateInterval(): boolean {
   return true;
 }
 
+function applyTariffFromPayload(rawRes: any) {
+  if (!rawRes || typeof rawRes !== "object") return;
+
+  const container =
+      rawRes?.user ||
+      rawRes?.data?.user ||
+      rawRes?.data ||
+      rawRes;
+
+  const rule =
+      container?.tariffRule ||
+      container?.rule ||
+      rawRes?.tariffRule ||
+      rawRes?.rule ||
+      {};
+
+  const planStr =
+      container?.plan ||
+      container?.tariff ||
+      rawRes?.plan ||
+      rawRes?.tariff ||
+      rule?.name ||
+      rule?.plan;
+
+  if (typeof planStr === "string" && planStr.trim()) {
+    currentPlanName.value = planStr.trim();
+  }
+
+  const parsedTargetsLimit = pickPositiveNumber(
+      rule?.maxSelectable,
+      rule?.maxTargets,
+      rule?.maxTargetsPerRun,
+      container?.maxSelectable,
+      container?.maxTargets,
+      container?.maxTargetsPerRun,
+      container?.limit,
+      container?.tariffLimit,
+      rawRes?.maxSelectable,
+      rawRes?.maxTargets,
+      rawRes?.maxTargetsPerRun,
+      rawRes?.limit,
+      rawRes?.tariffLimit
+  );
+  if (parsedTargetsLimit !== null) {
+    apiLimit.value = parsedTargetsLimit;
+  }
+
+  const parsedImagesLimit = pickPositiveNumber(
+      rule?.maxImages,
+      container?.maxImages,
+      rawRes?.maxImages
+  );
+  if (parsedImagesLimit !== null) {
+    apiMaxImages.value = parsedImagesLimit;
+  }
+
+  const cooldownMsVal = pickPositiveNumber(
+      rule?.cooldownMs,
+      container?.cooldownMs,
+      rawRes?.cooldownMs
+  );
+  const cooldownSecFromMs = cooldownMsVal !== null ? Math.ceil(cooldownMsVal / 1000) : null;
+
+  const parsedMinSec = pickPositiveNumber(
+      rule?.minIntervalSec,
+      rule?.minInterval,
+      cooldownSecFromMs,
+      container?.minIntervalSec,
+      container?.minInterval,
+      rawRes?.minIntervalSec,
+      rawRes?.minInterval
+  );
+  if (parsedMinSec !== null) {
+    apiMinIntervalSec.value = parsedMinSec;
+  }
+
+  const parsedMaxSec = pickPositiveNumber(
+      rule?.maxIntervalSec,
+      rule?.maxInterval,
+      container?.maxIntervalSec,
+      container?.maxInterval,
+      rawRes?.maxIntervalSec,
+      rawRes?.maxInterval
+  );
+  if (parsedMaxSec !== null) {
+    apiMaxIntervalSec.value = parsedMaxSec;
+  }
+
+  if (Number(intervalMin.value) < minIntervalMin.value) {
+    intervalMin.value = minIntervalMin.value;
+  }
+
+  enforceSelectionLimit();
+  enforceImageLimit();
+  validateInterval();
+}
+
 async function fetchCurrentUserPlan() {
   try {
     const me = await getMeApi();
-    const rawPlan =
-        me?.plan ||
-        me?.user?.plan ||
-        (me as any)?.data?.plan ||
-        (me as any)?.data?.user?.plan;
-    const parsed = normalizePlan(rawPlan);
-    if (parsed) {
-      currentPlan.value = parsed;
-      intervalMin.value = minIntervalMin.value;
-      validateInterval();
-    }
+    applyTariffFromPayload(me);
   } catch {
-    // /api/auth/me ishlamasa, browse javobidan yangilanadi
+    // /api/auth/me xato bersa, browse javobidan tarif olinadi
   }
 }
 
@@ -587,6 +678,7 @@ function toggleCreateForm() {
   createdTaskId.value = null;
   editingTaskId.value = null;
   errorMsg.value = "";
+  imageLimitError.value = "";
 }
 
 function startEditTask(task: TaskItem) {
@@ -594,7 +686,10 @@ function startEditTask(task: TaskItem) {
   editingTaskId.value = String(task._id || task.id);
   editForm.title = String(task.title || "");
   editForm.message = String(task.message || "");
-  editForm.intervalMin = formatTaskIntervalMin(task.intervalSec);
+  editForm.intervalMin = Math.max(
+      minIntervalMin.value,
+      Math.min(maxIntervalMin.value, formatTaskIntervalMin(task.intervalSec))
+  );
 }
 
 function cancelEditTask() {
@@ -607,14 +702,20 @@ async function saveEditTask(taskId: string) {
     return;
   }
 
+  const editVal = Number(editForm.intervalMin);
+  if (!Number.isFinite(editVal) || editVal < minIntervalMin.value) {
+    errorMsg.value = `Oraliq kam! Tarif bo'yicha eng kami ${minIntervalMin.value} daqiqa.`;
+    return;
+  }
+  if (editVal > maxIntervalMin.value) {
+    errorMsg.value = `Oraliq oshdi! Tarif bo'yicha eng ko'pi ${maxIntervalMin.value} daqiqa.`;
+    return;
+  }
+
   savingEdit.value = true;
   errorMsg.value = "";
   try {
-    const safeMin = Math.max(
-        minIntervalMin.value,
-        Math.min(maxIntervalMin.value, Number(editForm.intervalMin) || minIntervalMin.value)
-    );
-    const intervalInSec = Math.round(safeMin * 60);
+    const intervalInSec = Math.round(editVal * 60);
 
     const res = await apiRequest<{ task?: TaskItem }>(`/api/tasks/${taskId}`, {
       method: "PATCH",
@@ -657,18 +758,36 @@ function enforceSelectionLimit() {
     unique.push(item);
   }
 
+  if (unique.length > limit) {
+    targetError.value = `Manzil limiti oshdi! Tarif bo'yicha eng ko'pi ${limit} ta tanlash mumkin.`;
+  }
+
   selectedTargets.value = unique.slice(0, limit);
+}
+
+function enforceImageLimit() {
+  const limit = Math.max(1, maxImagesAllowed.value);
+  if (imagePreviews.value.length <= limit) return;
+
+  const extra = imagePreviews.value.slice(limit);
+  for (const item of extra) {
+    URL.revokeObjectURL(item.url);
+  }
+  imagePreviews.value = imagePreviews.value.slice(0, limit);
+  imageLimitError.value = `Rasm limiti oshdi! Tarif bo'yicha eng ko'pi ${limit} ta rasm mumkin.`;
 }
 
 watch(maxSelectable, () => {
   enforceSelectionLimit();
 });
 
+watch(maxImagesAllowed, () => {
+  enforceImageLimit();
+});
+
 watch([minIntervalMin, maxIntervalMin], () => {
   if (Number(intervalMin.value) < minIntervalMin.value) {
     intervalMin.value = minIntervalMin.value;
-  } else if (Number(intervalMin.value) > maxIntervalMin.value) {
-    intervalMin.value = maxIntervalMin.value;
   }
   validateInterval();
 });
@@ -701,7 +820,7 @@ function toggleTarget(item: TargetItem) {
 
   const limit = maxSelectable.value;
   if (selectedTargets.value.length >= limit) {
-    targetError.value = `Tarifingiz bo'yicha maksimum ${limit} ta belgilash mumkin.`;
+    targetError.value = `Manzil limiti oshdi! Tarif bo'yicha eng ko'pi ${limit} ta belgilash mumkin.`;
     return;
   }
 
@@ -735,35 +854,11 @@ function extractRawList(res: any): any[] {
   return [];
 }
 
-function applyTariffFromApi(res?: BrowseApiResponse) {
-  const parsedPlan = normalizePlan(res?.plan || res?.tariff);
-  if (parsedPlan) {
-    currentPlan.value = parsedPlan;
-  }
-
-  const parsedLimit = extractApiLimit(res);
-  if (parsedLimit !== null) {
-    apiLimit.value = parsedLimit;
-  }
-
-  const rawMin = res?.minIntervalSec ?? res?.minInterval;
-  if (typeof rawMin === "number" && Number.isFinite(rawMin) && rawMin > 0) {
-    apiMinInterval.value = Math.floor(rawMin);
-  }
-
-  const rawMax = res?.maxIntervalSec ?? res?.maxInterval;
-  if (typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax > 0) {
-    apiMaxInterval.value = Math.floor(rawMax);
-  }
-
-  enforceSelectionLimit();
-  validateInterval();
-}
-
 async function loadTelegramMappedTargets(peer: string): Promise<TargetItem[] | null> {
   if (typeof getTelegramDialogsApi === "function") {
     try {
       const tgRes = await getTelegramDialogsApi();
+      applyTariffFromPayload(tgRes);
       const rawDialogs = extractRawList(tgRes);
       return rawDialogs
           .map(mapTelegramDialogToTarget)
@@ -778,7 +873,7 @@ async function loadTelegramMappedTargets(peer: string): Promise<TargetItem[] | n
     body: JSON.stringify({ sourcePeer: peer, query: peer }),
   });
 
-  applyTariffFromApi(browseRes);
+  applyTariffFromPayload(browseRes);
 
   if (browseRes?.telegramConnected === false || browseRes?.errorMessage) {
     throw new Error(browseRes?.errorMessage || "Telegram sessiya ulanmagan.");
@@ -814,7 +909,7 @@ async function fetchTargets() {
 
     if (requestId !== latestRequestId) return;
 
-    applyTariffFromApi(browseRes);
+    applyTariffFromPayload(browseRes);
 
     if (browseRes?.telegramConnected === false || browseRes?.errorMessage) {
       targetItems.value = [];
@@ -890,7 +985,8 @@ function getTaskImages(task: TaskItem): string[] {
 async function fetchTasks() {
   loadingTasks.value = true;
   try {
-    const res = await apiRequest<TaskItem[] | { tasks?: TaskItem[]; data?: TaskItem[] }>("/api/tasks");
+    const res = await apiRequest<any>("/api/tasks");
+    applyTariffFromPayload(res);
     const list = Array.isArray(res) ? res : res?.tasks || res?.data || [];
     tasks.value = list;
     if (tasks.value.length === 0) {
@@ -908,11 +1004,20 @@ async function fetchTasks() {
 
 function onSelectImages(event: Event) {
   const input = event.target as HTMLInputElement;
-  const files = input.files ? Array.from(input.files) : [];
+  const files = input.files ? Array.from(input.files).filter((f) => f.type.startsWith("image/")) : [];
   if (!files.length) return;
 
-  for (const file of files) {
-    if (!file.type.startsWith("image/")) continue;
+  const limit = Math.max(1, maxImagesAllowed.value);
+  const availableSlots = Math.max(0, limit - imagePreviews.value.length);
+
+  if (files.length > availableSlots) {
+    imageLimitError.value = `Rasm limiti oshdi! Tarif bo'yicha eng ko'pi ${limit} ta rasm yuklash mumkin.`;
+  } else {
+    imageLimitError.value = "";
+  }
+
+  const accepted = files.slice(0, availableSlots);
+  for (const file of accepted) {
     imagePreviews.value.push({
       file,
       url: URL.createObjectURL(file),
@@ -929,6 +1034,9 @@ function removeImage(index: number) {
     URL.revokeObjectURL(target.url);
   }
   imagePreviews.value.splice(index, 1);
+  if (imagePreviews.value.length <= maxImagesAllowed.value) {
+    imageLimitError.value = "";
+  }
 }
 
 function clearImages() {
@@ -936,14 +1044,29 @@ function clearImages() {
     URL.revokeObjectURL(item.url);
   }
   imagePreviews.value = [];
+  imageLimitError.value = "";
 }
 
 async function onCreateAd() {
   errorMsg.value = "";
   createdTaskId.value = null;
 
-  enforceSelectionLimit();
+  await fetchCurrentUserPlan();
+
+  if (selectedTargets.value.length > maxSelectable.value) {
+    enforceSelectionLimit();
+    errorMsg.value = `Manzil limiti oshdi! Tarif bo'yicha eng ko'pi ${maxSelectable.value} ta manzil tanlash mumkin.`;
+    return;
+  }
+
+  if (imagePreviews.value.length > maxImagesAllowed.value) {
+    enforceImageLimit();
+    errorMsg.value = `Rasm limiti oshdi! Tarif bo'yicha eng ko'pi ${maxImagesAllowed.value} ta rasm yuklash mumkin.`;
+    return;
+  }
+
   const finalTargets = selectedTargets.value.slice(0, maxSelectable.value);
+  const finalImages = imagePreviews.value.slice(0, maxImagesAllowed.value);
   const effectiveSource = groupId.value.trim() || finalTargets[0]?.id || "";
 
   if (!effectiveSource || !message.value.trim()) {
@@ -970,7 +1093,7 @@ async function onCreateAd() {
       formData.append("targets", JSON.stringify(finalTargets));
     }
 
-    for (const item of imagePreviews.value) {
+    for (const item of finalImages) {
       formData.append("images", item.file);
     }
 
@@ -1026,10 +1149,10 @@ async function onDeleteTask(id: string) {
   }
 }
 
-onMounted(() => {
-  void fetchCurrentUserPlan();
+onMounted(async () => {
+  await fetchCurrentUserPlan();
   validateInterval();
-  void fetchTasks();
+  await fetchTasks();
   document.addEventListener("click", handleOutsideClick);
 });
 
@@ -1039,6 +1162,7 @@ onBeforeUnmount(() => {
   clearImages();
 });
 </script>
+
 
 <style scoped>
 .tasks-page {
