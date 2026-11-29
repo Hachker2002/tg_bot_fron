@@ -1,8 +1,11 @@
-const rawApiUrl = String(import.meta.env.VITE_API_URL || "http://localhost:4000").trim();
+const FALLBACK_API_URL = "https://giving-thread-temporary-slim.trycloudflare.com";
+
+const rawApiUrl = String(import.meta.env.VITE_API_URL || FALLBACK_API_URL).trim();
+
 export const API_BASE =
     rawApiUrl
         .replace(/^\[+|\]+$/g, "")
-        .replace(/\/+$/, "") || "http://localhost:4000";
+        .replace(/\/+$/, "") || FALLBACK_API_URL;
 
 export async function apiRequest<T>(
     path: string,
