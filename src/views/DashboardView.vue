@@ -257,6 +257,7 @@
                             :src="msg.mediaUrl"
                             :alt="msg.text || 'Rasm'"
                             class="tg-img"
+                            @load="onInitialImageLoad"
                             @error="msg.mediaFailed = true"
                         />
                         <div v-else class="tg-media-placeholder">
@@ -360,6 +361,7 @@
                         :src="msg.mediaUrl"
                         :alt="msg.text || 'Rasm'"
                         class="tg-img"
+                        @load="onInitialImageLoad"
                         @error="msg.mediaFailed = true"
                     />
                     <div v-else class="tg-media-placeholder">
@@ -402,9 +404,6 @@
     </section>
   </div>
 </template>
-
-
-
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
@@ -494,6 +493,7 @@ const messagesError = ref("");
 
 const copiedAds = ref<StoredCopiedAd[]>([]);
 const recentlyCopiedId = ref<string | null>(null);
+const initialBottomLock = ref(false);
 
 const filterTabs: { label: string; value: "all" | "group" | "channel" | "user" }[] = [
   { label: "Barchasi", value: "all" },
@@ -532,6 +532,20 @@ const filteredDialogs = computed(() => {
     return matchType && matchQuery;
   });
 });
+
+function scrollStreamsToBottom() {
+  const streams = document.querySelectorAll<HTMLElement>(".tg-messages-stream");
+  streams.forEach((el) => {
+    if (el.offsetParent !== null) {
+      el.scrollTop = el.scrollHeight;
+    }
+  });
+}
+
+function onInitialImageLoad() {
+  if (!initialBottomLock.value) return;
+  scrollStreamsToBottom();
+}
 
 function resolveMediaUrl(raw?: string, dialogId?: string, msgId?: string): string {
   const val = String(raw || "").trim();
@@ -891,6 +905,7 @@ async function openChatDrawer(dialog: TelegramDialog) {
   hasMoreMessages.value = false;
   messagesError.value = "";
   messages.value = [];
+  initialBottomLock.value = true;
 
   const dialogId = String(dialog.id);
   const dialogTitle = dialog.title || dialogId;
@@ -912,9 +927,14 @@ async function openChatDrawer(dialog: TelegramDialog) {
   loadingMessages.value = false;
 
   await nextTick();
-  const streams = document.querySelectorAll<HTMLElement>(".tg-messages-stream");
-  streams.forEach((el) => {
-    el.scrollTop = el.scrollHeight;
+  scrollStreamsToBottom();
+
+  requestAnimationFrame(() => {
+    scrollStreamsToBottom();
+    setTimeout(() => {
+      scrollStreamsToBottom();
+      initialBottomLock.value = false;
+    }, 250);
   });
 }
 
@@ -986,6 +1006,7 @@ function closeChatDrawer() {
   loadingOlderMessages.value = false;
   hasMoreMessages.value = true;
   messagesError.value = "";
+  initialBottomLock.value = false;
 }
 
 async function copyMessageToStorage(msg: ChatMessageItem) {
@@ -1050,7 +1071,6 @@ onMounted(() => {
   void checkStatus();
 });
 </script>
-
 
 
 <style scoped>
