@@ -1,6 +1,5 @@
 <template>
   <div class="dashboard" v-if="auth.state.user">
-    <!-- 2. Telegram ulash va dialoglar (Dashboard ichida) -->
     <section class="tg-page">
       <div class="header-row">
         <h3>Telegram ulash va dialoglar</h3>
@@ -172,30 +171,134 @@
 
         <div v-else class="dialogs-split-layout" :class="{ 'has-drawer': Boolean(selectedDialog) }">
           <div class="dialog-grid">
-            <div
-                v-for="item in filteredDialogs"
-                :key="item.id"
-                class="dialog-card"
-                :class="{ selected: selectedDialog?.id === item.id }"
-                @click="openChatDrawer(item)"
-            >
-              <div class="dialog-head">
-                <span class="type-badge" :class="item.type">
-                  {{ formatType(item.type) }}
-                </span>
+            <template v-for="item in filteredDialogs" :key="item.id">
+              <div
+                  class="dialog-card"
+                  :class="{ selected: selectedDialog?.id === item.id }"
+                  @click="openChatDrawer(item)"
+              >
+                <div class="dialog-head">
+                  <span class="type-badge" :class="item.type">
+                    {{ formatType(item.type) }}
+                  </span>
+                </div>
+
+                <div class="dialog-title">{{ item.title || "Nomsiz" }}</div>
+
+                <div class="dialog-meta">
+                  <span>ID: <code>{{ item.id }}</code></span>
+                  <span v-if="item.username">@{{ item.username }}</span>
+                </div>
               </div>
 
-              <div class="dialog-title">{{ item.title || "Nomsiz" }}</div>
+              <!-- Telefonda bosilgan dialogning bevosita tagida ochiladigan oyna -->
+              <aside
+                  v-if="selectedDialog?.id === item.id"
+                  class="tg-chat-drawer mobile-inline-drawer"
+              >
+                <div class="tg-chat-header">
+                  <div class="tg-chat-user-info">
+                    <div class="tg-avatar">
+                      {{ (selectedDialog.title || "T").slice(0, 1).toUpperCase() }}
+                    </div>
+                    <div>
+                      <h4 class="tg-chat-name">{{ selectedDialog.title || selectedDialog.id }}</h4>
+                      <p class="tg-chat-sub">
+                        ID: {{ selectedDialog.id }}
+                        <span v-if="selectedDialog.username">· @{{ selectedDialog.username }}</span>
+                      </p>
+                    </div>
+                  </div>
 
-              <div class="dialog-meta">
-                <span>ID: <code>{{ item.id }}</code></span>
-                <span v-if="item.username">@{{ item.username }}</span>
-              </div>
-            </div>
+                  <button
+                      type="button"
+                      class="tg-close-btn"
+                      aria-label="Yopish"
+                      @click.stop="closeChatDrawer"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div
+                    class="tg-messages-stream"
+                    @scroll="onMessagesScroll($event)"
+                >
+                  <div v-if="loadingOlderMessages" class="tg-older-indicator">
+                    Eski xabarlar yuklanmoqda...
+                  </div>
+                  <div v-else-if="hasMoreMessages && messages.length > 0" class="tg-older-hint">
+                    Eski xabarlarni ko‘rish uchun yuqoriga torting
+                  </div>
+
+                  <div v-if="loadingMessages" class="tg-state-box">
+                    Yozishmalar yuklanmoqda...
+                  </div>
+
+                  <p v-else-if="messagesError" class="tg-error-box">
+                    {{ messagesError }}
+                  </p>
+
+                  <div v-else-if="messages.length === 0" class="tg-state-box">
+                    Bu chatda hozircha xabar topilmadi.
+                  </div>
+
+                  <div
+                      v-else
+                      v-for="msg in messages"
+                      :key="msg.id"
+                      class="tg-msg-row"
+                      :class="{ outgoing: msg.outgoing }"
+                  >
+                    <div class="tg-bubble">
+                      <div v-if="msg.type === 'image'" class="tg-media-wrap">
+                        <img
+                            v-if="msg.mediaUrl && !msg.mediaFailed"
+                            :src="msg.mediaUrl"
+                            :alt="msg.text || 'Rasm'"
+                            class="tg-img"
+                            @error="msg.mediaFailed = true"
+                        />
+                        <div v-else class="tg-media-placeholder">
+                          Rasm ({{ msg.fileName || "photo.jpg" }})
+                        </div>
+                      </div>
+
+                      <div v-else-if="msg.type === 'video'" class="tg-media-wrap">
+                        <video
+                            v-if="msg.mediaUrl"
+                            :src="msg.mediaUrl"
+                            controls
+                            class="tg-video"
+                        />
+                        <div v-else class="tg-media-placeholder">
+                          Video ({{ msg.fileName || "video.mp4" }})
+                        </div>
+                      </div>
+
+                      <p v-if="msg.text" class="tg-msg-text">{{ msg.text }}</p>
+
+                      <div class="tg-bubble-footer">
+                        <span class="tg-time">{{ msg.time || "Bugun" }}</span>
+                      </div>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="tg-copy-btn"
+                        :class="{ 'is-copied': isMessageCopied(msg.id) }"
+                        @click.stop="copyMessageToStorage(msg)"
+                    >
+                      {{ isMessageCopied(msg.id) ? "Copied ✓" : "Copy" }}
+                    </button>
+                  </div>
+                </div>
+              </aside>
+            </template>
           </div>
 
-          <!-- Telegram chat oynasi (kengayib cho'ziladigan panel) -->
-          <aside v-if="selectedDialog" class="tg-chat-drawer">
+          <!-- Katta ekranda yon panelda ochiladigan oyna -->
+          <aside v-if="selectedDialog" class="tg-chat-drawer desktop-split-drawer">
             <div class="tg-chat-header">
               <div class="tg-chat-user-info">
                 <div class="tg-avatar">
@@ -220,7 +323,17 @@
               </button>
             </div>
 
-            <div class="tg-messages-stream">
+            <div
+                class="tg-messages-stream"
+                @scroll="onMessagesScroll($event)"
+            >
+              <div v-if="loadingOlderMessages" class="tg-older-indicator">
+                Eski xabarlar yuklanmoqda...
+              </div>
+              <div v-else-if="hasMoreMessages && messages.length > 0" class="tg-older-hint">
+                Eski xabarlarni ko‘rish uchun yuqoriga torting
+              </div>
+
               <div v-if="loadingMessages" class="tg-state-box">
                 Yozishmalar yuklanmoqda...
               </div>
@@ -290,8 +403,11 @@
   </div>
 </template>
 
+
+
+
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { useAuthStore } from "../stores/auth";
 import { apiRequest } from "../api/http";
 import {
@@ -329,6 +445,8 @@ export interface StoredCopiedAd {
   readyToSend: boolean;
 }
 
+const MESSAGES_BATCH_LIMIT = 25;
+const MAX_RENDERED_MESSAGES = 120;
 const COPIED_ADS_KEY = "tg_poster_copied_ads_v1";
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
 
@@ -370,6 +488,8 @@ const activeFilter = ref<"all" | "group" | "channel" | "user">("all");
 const selectedDialog = ref<TelegramDialog | null>(null);
 const messages = ref<ChatMessageItem[]>([]);
 const loadingMessages = ref(false);
+const loadingOlderMessages = ref(false);
+const hasMoreMessages = ref(true);
 const messagesError = ref("");
 
 const copiedAds = ref<StoredCopiedAd[]>([]);
@@ -580,6 +700,7 @@ function resetAllTelegramState() {
   dialogs.value = [];
   selectedDialog.value = null;
   messages.value = [];
+  hasMoreMessages.value = true;
   searchQuery.value = "";
   activeFilter.value = "all";
   errorMsg.value = "";
@@ -712,24 +833,20 @@ async function loadDialogs() {
   }
 }
 
-async function openChatDrawer(dialog: TelegramDialog) {
-  selectedDialog.value = dialog;
-  loadingMessages.value = true;
-  messagesError.value = "";
-  messages.value = [];
-
-  const dialogId = String(dialog.id);
-  const dialogTitle = dialog.title || dialogId;
+async function fetchMessagesBatch(
+    dialogId: string,
+    options: { limit?: number; beforeId?: string; offset?: number; username?: string } = {}
+): Promise<{ items: ChatMessageItem[]; hasMore: boolean; usedFallback: boolean }> {
+  const limit = options.limit ?? MESSAGES_BATCH_LIMIT;
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (options.beforeId) params.set("beforeId", options.beforeId);
+  if (typeof options.offset === "number") params.set("offset", String(options.offset));
+  if (options.username) params.set("username", options.username);
 
   try {
     const res = await apiRequest<unknown>(
-        `/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages`
-    ).catch(async () => {
-      return await apiRequest<unknown>("/api/broadcast/messages", {
-        method: "POST",
-        body: JSON.stringify({ dialogId, peerId: dialogId }),
-      });
-    });
+        `/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages?${params.toString()}`
+    );
 
     const payload = (res || {}) as Record<string, unknown>;
     const rawList: unknown[] = Array.isArray(res)
@@ -742,20 +859,132 @@ async function openChatDrawer(dialog: TelegramDialog) {
                     ? payload.data
                     : [];
 
-    messages.value =
-        rawList.length > 0
-            ? rawList.map((m, idx) => mapMessage(m, idx, dialogId))
-            : buildFallbackMessages(dialogId, dialogTitle);
+    const mapped = rawList.map((m, idx) => mapMessage(m, idx, dialogId));
+    const apiHasMore =
+        typeof payload.hasMore === "boolean"
+            ? payload.hasMore
+            : rawList.length >= limit;
+
+    return {
+      items: mapped,
+      hasMore: apiHasMore,
+      usedFallback: false,
+    };
   } catch {
+    return {
+      items: [],
+      hasMore: false,
+      usedFallback: true,
+    };
+  }
+}
+
+async function openChatDrawer(dialog: TelegramDialog) {
+  if (selectedDialog.value?.id === dialog.id) {
+    closeChatDrawer();
+    return;
+  }
+
+  selectedDialog.value = dialog;
+  loadingMessages.value = true;
+  loadingOlderMessages.value = false;
+  hasMoreMessages.value = false;
+  messagesError.value = "";
+  messages.value = [];
+
+  const dialogId = String(dialog.id);
+  const dialogTitle = dialog.title || dialogId;
+  const username = dialog.username ? String(dialog.username) : undefined;
+
+  const result = await fetchMessagesBatch(dialogId, {
+    limit: MESSAGES_BATCH_LIMIT,
+    username,
+  });
+
+  if (result.items.length > 0) {
+    messages.value = result.items;
+    hasMoreMessages.value = result.hasMore;
+  } else {
     messages.value = buildFallbackMessages(dialogId, dialogTitle);
+    hasMoreMessages.value = false;
+  }
+
+  loadingMessages.value = false;
+
+  await nextTick();
+  const streams = document.querySelectorAll<HTMLElement>(".tg-messages-stream");
+  streams.forEach((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+}
+
+async function loadOlderMessages(streamEl: HTMLElement) {
+  if (
+      !selectedDialog.value ||
+      loadingMessages.value ||
+      loadingOlderMessages.value ||
+      !hasMoreMessages.value ||
+      messages.value.length === 0
+  ) {
+    return;
+  }
+
+  const dialogId = String(selectedDialog.value.id);
+  const username = selectedDialog.value.username
+      ? String(selectedDialog.value.username)
+      : undefined;
+  const oldestMsg = messages.value[0];
+  const prevScrollHeight = streamEl.scrollHeight;
+
+  loadingOlderMessages.value = true;
+  try {
+    const result = await fetchMessagesBatch(dialogId, {
+      limit: MESSAGES_BATCH_LIMIT,
+      beforeId: oldestMsg.id,
+      offset: messages.value.length,
+      username,
+    });
+
+    if (result.usedFallback) {
+      return;
+    }
+
+    const existingIds = new Set(messages.value.map((m) => m.id));
+    const uniqueOlder = result.items.filter((m) => !existingIds.has(m.id));
+
+    if (uniqueOlder.length === 0) {
+      hasMoreMessages.value = false;
+      return;
+    }
+
+    const merged = [...uniqueOlder, ...messages.value];
+    messages.value =
+        merged.length > MAX_RENDERED_MESSAGES
+            ? merged.slice(0, MAX_RENDERED_MESSAGES)
+            : merged;
+    hasMoreMessages.value = result.hasMore;
+
+    await nextTick();
+    const newScrollHeight = streamEl.scrollHeight;
+    streamEl.scrollTop = Math.max(0, newScrollHeight - prevScrollHeight);
   } finally {
-    loadingMessages.value = false;
+    loadingOlderMessages.value = false;
+  }
+}
+
+function onMessagesScroll(event: Event) {
+  const el = event.target as HTMLElement | null;
+  if (!el) return;
+  if (el.scrollTop <= 60) {
+    void loadOlderMessages(el);
   }
 }
 
 function closeChatDrawer() {
   selectedDialog.value = null;
   messages.value = [];
+  loadingOlderMessages.value = false;
+  hasMoreMessages.value = true;
   messagesError.value = "";
 }
 
@@ -821,6 +1050,8 @@ onMounted(() => {
   void checkStatus();
 });
 </script>
+
+
 
 <style scoped>
 .dashboard,
@@ -1037,12 +1268,6 @@ button:disabled {
   grid-template-columns: minmax(250px, 0.8fr) minmax(460px, 1.4fr);
 }
 
-@media (max-width: 900px) {
-  .dialogs-split-layout.has-drawer {
-    grid-template-columns: 1fr;
-  }
-}
-
 .dialog-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -1130,8 +1355,12 @@ button:disabled {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  min-height: 440px;
-  max-height: 620px;
+  height: 460px;
+  max-height: 460px;
+}
+
+.mobile-inline-drawer {
+  display: none;
 }
 
 .tg-chat-header {
@@ -1192,10 +1421,21 @@ button:disabled {
 .tg-messages-stream {
   padding: 14px;
   overflow-y: auto;
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.tg-older-indicator,
+.tg-older-hint {
+  text-align: center;
+  font-size: 12px;
+  color: #6b7280;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.75);
 }
 
 .tg-state-box,
@@ -1300,26 +1540,41 @@ button:disabled {
 
 .empty-box {
   background: #fff;
-  padding: 24px;
+  padding: 28px;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
   text-align: center;
-  border-radius: 10px;
   color: #6b7280;
 }
 
 .error {
   color: #dc2626;
-  font-size: 13px;
+  font-size: 14px;
   margin: 0;
 }
 
-@media (max-width: 640px) {
-  .card {
-    padding: 16px;
-  }
-
+@media (max-width: 900px) {
   .grid-2 {
     grid-template-columns: 1fr;
-    gap: 14px;
+  }
+  .dashboard {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 20px 6px ;
+  }
+  .dialogs-split-layout.has-drawer {
+    grid-template-columns: 1fr;
+  }
+
+  .desktop-split-drawer {
+    display: none;
+  }
+
+  .mobile-inline-drawer {
+    display: flex;
+    height: 360px;
+    max-height: 360px;
+    margin-top: -4px;
   }
 }
 </style>
