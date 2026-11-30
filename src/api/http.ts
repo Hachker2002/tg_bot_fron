@@ -1,11 +1,12 @@
-const FALLBACK_API_URL = "https://giving-thread-temporary-slim.trycloudflare.com";
+const FALLBACK_API_URL = "https://emily-cancelled-beginners-affairs.trycloudflare.com";
 
-const rawApiUrl = String(import.meta.env.VITE_API_URL || FALLBACK_API_URL).trim();
+const rawApiUrl = String(import.meta.env.VITE_API_URL || "")
+    .replace(/^VITE_API_URL=/i, "")
+    .replace(/^\[+|\]+$/g, "")
+    .trim()
+    .replace(/\/+$/, "");
 
-export const API_BASE =
-    rawApiUrl
-        .replace(/^\[+|\]+$/g, "")
-        .replace(/\/+$/, "") || FALLBACK_API_URL;
+export const API_BASE = rawApiUrl || FALLBACK_API_URL;
 
 export async function apiRequest<T>(
     path: string,
