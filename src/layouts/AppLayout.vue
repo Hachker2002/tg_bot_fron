@@ -212,7 +212,7 @@ function handleLogout() {
 }
 
 .content {
-  padding: 20px;
+
   width: 100%;
   max-width: 1100px;
   margin: 0 auto;
@@ -249,7 +249,9 @@ function handleLogout() {
   .sidebar.open {
     transform: translateX(0);
   }
-
+.role{
+  display: none;
+}
   .backdrop {
     display: block;
     position: fixed;
@@ -258,8 +260,6 @@ function handleLogout() {
     z-index: 20;
   }
 
-  .content {
-    padding: 14px;
-  }
+
 }
 </style>
