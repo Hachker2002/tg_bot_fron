@@ -12,7 +12,7 @@
       <nav class="nav" @click="closeMobileMenu">
         <router-link to="/" class="nav-item">Boshqaruv paneli</router-link>
         <router-link to="/tasks" class="nav-item">E'lonlar</router-link>
-        <router-link to="/telegram" class="nav-item">Telegram ulash</router-link>
+<!--        <router-link to="/telegram" class="nav-item">Telegram ulash</router-link>-->
         <router-link
             v-if="auth.state.user?.role === 'admin'"
             to="/admin"

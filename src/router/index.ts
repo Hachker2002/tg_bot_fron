@@ -3,7 +3,6 @@ import { useAuthStore } from "../stores/auth";
 import AppLayout from "../layouts/AppLayout.vue";
 import LoginView from "../views/LoginView.vue";
 import DashboardView from "../views/DashboardView.vue";
-import TelegramConnectView from "../views/TelegramConnectView.vue";
 
 const router = createRouter({
     history: createWebHistory(),
@@ -16,7 +15,6 @@ const router = createRouter({
             children: [
                 { path: "", name: "dashboard", component: DashboardView },
                 { path: "tasks", name: "tasks", component: () => import("../views/TasksView.vue") },
-                { path: "telegram", name: "telegram", component: TelegramConnectView },
                 {
                     path: "admin",
                     name: "admin",
