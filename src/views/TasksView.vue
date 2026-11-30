@@ -1181,42 +1181,49 @@ async function loadBrowseTargets(searchText = "") {
   try {
     const query = searchText.trim();
     const qs = query ? `?q=${encodeURIComponent(query)}` : "";
-    const res = await apiRequest<BrowseApiResponse>(`/api/broadcast/browse${qs}`);
 
-    if (requestId !== latestRequestId) return;
+    let rawItems: any[] = [];
+    let browseErrorMessage = "";
 
-    applyTariffFromPayload(res);
+    try {
+      const res = await apiRequest<BrowseApiResponse>(`/api/broadcast/browse${qs}`);
+      if (requestId !== latestRequestId) return;
 
-    let rawItems: any[] = Array.isArray(res?.items)
-        ? res.items
-        : Array.isArray(res?.data)
-            ? res.data
-            : Array.isArray(res?.dialogs)
-                ? res.dialogs
-                : Array.isArray(res?.chats)
-                    ? res.chats
-                    : Array.isArray(res?.targets)
-                        ? res.targets
-                        : [];
+      applyTariffFromPayload(res);
+      browseErrorMessage = res?.errorMessage ? String(res.errorMessage) : "";
+
+      rawItems = Array.isArray(res?.items)
+          ? res.items
+          : Array.isArray(res?.data)
+              ? res.data
+              : Array.isArray(res?.dialogs)
+                  ? res.dialogs
+                  : Array.isArray(res?.chats)
+                      ? res.chats
+                      : Array.isArray(res?.targets)
+                          ? res.targets
+                          : [];
+    } catch {
+      // /api/broadcast/browse mavjud bo'lmasa yoki 404 bo'lsa, dialoglardan olamiz
+    }
 
     if (rawItems.length === 0) {
-      try {
-        const tgRes = await getTelegramDialogsApi();
-        const tgList = Array.isArray(tgRes)
-            ? tgRes
-            : Array.isArray(tgRes?.dialogs)
-                ? tgRes.dialogs
-                : [];
-        rawItems = tgList.map(mapTelegramDialogToTarget);
-      } catch {
-        // ignore fallback error
-      }
+      const tgRes = await getTelegramDialogsApi();
+      if (requestId !== latestRequestId) return;
+
+      const tgList = Array.isArray(tgRes)
+          ? tgRes
+          : Array.isArray(tgRes?.dialogs)
+              ? tgRes.dialogs
+              : [];
+      rawItems = tgList.map(mapTelegramDialogToTarget);
     }
 
     const mapped: TargetItem[] = rawItems
-        .map((it: any) => {
+        .map((it: any): TargetItem | null => {
           const id = String(it?.id ?? it?.chatId ?? it?.peerId ?? it?.username ?? "").trim();
           if (!id) return null;
+
           const rawKind = String(it?.kind || it?.type || "").toLowerCase();
           const kind: TargetKind =
               rawKind === "channel"
@@ -1224,20 +1231,22 @@ async function loadBrowseTargets(searchText = "") {
                   : rawKind === "group" || rawKind === "supergroup" || rawKind === "chat"
                       ? "group"
                       : "user";
+
           const titleText = String(
               it?.title ||
               it?.name ||
               [it?.firstName, it?.lastName].filter(Boolean).join(" ").trim() ||
               (it?.username ? `@${it.username}` : id)
           ).trim();
+
           return { id, kind, title: titleText };
         })
-        .filter((x): x is TargetItem => Boolean(x));
+        .filter((x): x is TargetItem => x !== null);
 
     targetItems.value = mapped;
 
-    if (res?.errorMessage) {
-      targetError.value = String(res.errorMessage);
+    if (browseErrorMessage && mapped.length === 0) {
+      targetError.value = browseErrorMessage;
     }
   } catch (err) {
     if (requestId !== latestRequestId) return;
@@ -1464,7 +1473,6 @@ onBeforeUnmount(() => {
   }
 });
 </script>
-
 <style scoped>
 .tasks-page,
 .tasks-page * {
