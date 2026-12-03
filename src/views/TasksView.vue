@@ -112,9 +112,8 @@
                     :class="{
                       checked: isTargetSelected(item.id),
                       disabled: !isTargetSelected(item.id) && isLimitReached,
-                      active: activeDialog?.id === item.id,
                     }"
-                    @click="openDialogContents(item)"
+                    @click="toggleTarget(item)"
                 >
                   <input
                       type="checkbox"
@@ -212,67 +211,9 @@
       </form>
     </div>
 
-    <!-- Dialog ichidagi xabarlar, rasmlar, videolar va E'lonlar (Nusxa) bloki -->
-    <div v-if="activeDialog || copiedAds.length > 0" class="dialog-ads-split">
-      <div v-if="activeDialog" class="card dialog-detail-card">
-        <div class="detail-head">
-          <div>
-            <button type="button" class="link-btn" @click="activeDialog = null">
-              ← Yopish
-            </button>
-            <h4>{{ activeDialog.title || activeDialog.id }}</h4>
-            <p class="task-meta">
-              ID: {{ activeDialog.id }} · {{ kindLabel(activeDialog.kind) }}
-            </p>
-          </div>
-        </div>
-
-        <p v-if="dialogContentsError" class="error">{{ dialogContentsError }}</p>
-        <div v-else-if="loadingDialogContents" class="picker-empty">
-          Xabarlar, rasmlar va videolar yuklanmoqda...
-        </div>
-
-        <div v-else class="content-items-list">
-          <div
-              v-for="item in dialogContents"
-              :key="item.id"
-              class="content-row"
-          >
-            <div class="content-media-box">
-              <template v-if="item.type === 'image' && item.mediaUrl">
-                <img :src="item.mediaUrl" :alt="item.text || 'Rasm'" class="content-thumb" />
-              </template>
-              <template v-else-if="item.type === 'video' && item.mediaUrl">
-                <video :src="item.mediaUrl" controls class="content-video" />
-              </template>
-              <template v-else>
-                <span class="type-pill">
-                  {{ item.type === "image" ? "RASM" : item.type === "video" ? "VIDEO" : "MATN" }}
-                </span>
-              </template>
-            </div>
-
-            <div class="content-body">
-              <div class="content-text">{{ item.text }}</div>
-              <div class="content-meta">
-                {{ item.type === "image" ? "Rasm" : item.type === "video" ? "Video" : "Matn" }}
-                · {{ item.dateLabel || "[SANA]" }}
-              </div>
-            </div>
-
-            <button
-                type="button"
-                class="copy-btn"
-                :class="{ copied: copiedItemId === item.id }"
-                @click.stop="copyContentToAds(item)"
-            >
-              {{ copiedItemId === item.id ? "Nusxalandi" : "Nusxalash" }}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="copiedAds.length > 0" class="card copied-ads-card">
+    <!-- Nusxalangan e'lonlar bloki (faqat nusxa olingan e'lonlar bo'lsa ko'rinadi) -->
+    <div v-if="copiedAds.length > 0" class="dialog-ads-split">
+      <div class="card copied-ads-card">
         <div class="detail-head">
           <h4>E'lonlar ({{ copiedAds.length }})</h4>
           <button type="button" class="link-danger" @click="clearCopiedAds">
@@ -356,8 +297,24 @@
 
           <div class="task-actions">
             <span class="status-badge" :class="{ active: task.isActive !== false }">
-              {{ task.isActive !== false ? "Faol" : "To'xtagan" }}
+              {{ task.isActive !== false ? "Faol" : "Pauzada" }}
             </span>
+
+            <button
+                type="button"
+                class="pause-btn"
+                :disabled="togglingId === String(task._id || task.id)"
+                @click="onToggleTaskPause(task)"
+            >
+              {{
+                togglingId === String(task._id || task.id)
+                    ? "Yangilanmoqda..."
+                    : task.isActive !== false
+                        ? "Pauza"
+                        : "Davom ettirish"
+              }}
+            </button>
+
             <button
                 type="button"
                 class="edit-btn"
@@ -365,6 +322,7 @@
             >
               Tahrirlash
             </button>
+
             <button
                 type="button"
                 class="danger-btn"
@@ -470,31 +428,6 @@ interface CopiedAdItem extends DialogContentItem {
   copiedAt: string;
   status: "Nusxa" | "Tayyor";
   readyToSend?: boolean;
-}
-
-interface BrowseApiResponse {
-  plan?: string;
-  tariff?: string;
-  rule?: any;
-  tariffRule?: any;
-  telegramConnected?: boolean;
-  errorMessage?: string;
-  maxSelectable?: number;
-  maxTargets?: number;
-  maxTargetsPerRun?: number;
-  maxImages?: number;
-  limit?: number;
-  tariffLimit?: number;
-  minIntervalSec?: number;
-  maxIntervalSec?: number;
-  minInterval?: number;
-  maxInterval?: number;
-  cooldownMs?: number;
-  items?: any[];
-  data?: any[];
-  dialogs?: any[];
-  chats?: any[];
-  targets?: any[];
 }
 
 interface ImagePreviewItem {
@@ -608,6 +541,7 @@ const tasks = ref<TaskItem[]>([]);
 const loadingTasks = ref(false);
 const showCreateForm = ref(false);
 const deletingId = ref<string | null>(null);
+const togglingId = ref<string | null>(null);
 const createdTaskId = ref<string | null>(null);
 
 const editingTaskId = ref<string | null>(null);
@@ -654,11 +588,6 @@ const imageLimitError = ref("");
 const sourceBoxRef = ref<HTMLElement | null>(null);
 const comboInputEl = ref<HTMLInputElement | null>(null);
 
-const activeDialog = ref<TargetItem | null>(null);
-const dialogContents = ref<DialogContentItem[]>([]);
-const loadingDialogContents = ref(false);
-const dialogContentsError = ref("");
-const copiedItemId = ref<string | null>(null);
 const copiedAds = ref<CopiedAdItem[]>([]);
 
 const showTargetPicker = ref(false);
@@ -917,6 +846,34 @@ async function saveEditTask(taskId: string) {
   }
 }
 
+async function onToggleTaskPause(task: TaskItem) {
+  const taskId = String(task._id || task.id || "");
+  if (!taskId) return;
+
+  const nextActive = task.isActive === false;
+  togglingId.value = taskId;
+  errorMsg.value = "";
+
+  try {
+    const res = await apiRequest<{ task?: TaskItem }>(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ isActive: nextActive }),
+    });
+
+    const idx = tasks.value.findIndex((t) => String(t._id || t.id) === taskId);
+    if (idx !== -1) {
+      tasks.value[idx] = res?.task
+          ? res.task
+          : { ...tasks.value[idx], isActive: nextActive };
+    }
+  } catch (err) {
+    errorMsg.value =
+        err instanceof Error ? err.message : "Holatni o'zgartirishda xatolik yuz berdi";
+  } finally {
+    togglingId.value = null;
+  }
+}
+
 function enforceSelectionLimit() {
   const limit = Math.max(1, maxSelectable.value);
 
@@ -1064,6 +1021,16 @@ async function useCopiedAdInForm(ad: CopiedAdItem) {
   }
 }
 
+function removeCopiedAd(id: string) {
+  copiedAds.value = copiedAds.value.filter((item) => item.id !== id);
+  saveCopiedAdsToStorage();
+}
+
+function clearCopiedAds() {
+  copiedAds.value = [];
+  saveCopiedAdsToStorage();
+}
+
 function loadCopiedAdsFromStorage() {
   try {
     const raw = localStorage.getItem(COPIED_ADS_STORAGE_KEY);
@@ -1100,162 +1067,47 @@ function applyPendingAdDraftFromStorage() {
     if (draft.sourceId && !groupId.value) {
       groupId.value = String(draft.sourceId);
     }
-
     localStorage.removeItem(PENDING_AD_DRAFT_KEY);
   } catch {
     // ignore
   }
 }
 
-function removeCopiedAd(id: string) {
-  copiedAds.value = copiedAds.value.filter((item) => item.id !== id);
-  saveCopiedAdsToStorage();
-}
-
-function clearCopiedAds() {
-  copiedAds.value = [];
-  saveCopiedAdsToStorage();
-}
-
-function copyContentToAds(item: DialogContentItem) {
-  const cleanText =
-      item.text && !String(item.text).startsWith("data:image/")
-          ? String(item.text).trim()
-          : "";
-
-  const newAd: CopiedAdItem = {
-    ...item,
-    text: cleanText,
-    copiedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-    status: "Nusxa",
-  };
-  copiedAds.value = [newAd, ...copiedAds.value.filter((a) => a.id !== item.id)];
-  saveCopiedAdsToStorage();
-  copiedItemId.value = item.id;
-  setTimeout(() => {
-    if (copiedItemId.value === item.id) {
-      copiedItemId.value = null;
-    }
-  }, 1500);
-}
-
-async function openDialogContents(item: TargetItem) {
-  activeDialog.value = item;
-  loadingDialogContents.value = true;
-  dialogContentsError.value = "";
-  dialogContents.value = [];
-
-  try {
-    const res = await apiRequest<any>(
-        `/api/telegram/dialogs/${encodeURIComponent(item.id)}/messages`
-    );
-    const list = Array.isArray(res?.messages) ? res.messages : Array.isArray(res) ? res : [];
-    dialogContents.value = list.map((m: any, idx: number) => ({
-      id: String(m?.id ?? idx),
-      type: m?.type === "image" || m?.type === "video" ? m.type : "text",
-      text: String(m?.text ?? m?.message ?? ""),
-      mediaUrl: m?.mediaUrl ? String(m.mediaUrl) : undefined,
-      fileName: m?.fileName ? String(m.fileName) : undefined,
-      dateLabel: m?.time ? String(m.time) : "[SANA]",
-      sourceTitle: item.title || item.id,
-      sourceId: item.id,
-    }));
-  } catch (err) {
-    dialogContentsError.value =
-        err instanceof Error ? err.message : "Xabarlarni yuklashda xatolik";
-  } finally {
-    loadingDialogContents.value = false;
-  }
-}
-
-function onGroupInputFocus() {
-  showTargetPicker.value = true;
-  void loadBrowseTargets(groupId.value);
-}
-
-async function loadBrowseTargets(searchText = "") {
-  const requestId = ++latestRequestId;
+async function fetchTargets(searchQuery = "") {
+  const reqId = ++latestRequestId;
   loadingTargets.value = true;
   targetError.value = "";
 
   try {
-    const query = searchText.trim();
-    const qs = query ? `?q=${encodeURIComponent(query)}` : "";
+    const trimmed = searchQuery.trim();
+    const payload = trimmed ? ({ q: trimmed, search: trimmed } as any) : ({} as any);
+    const res: any = await getTelegramDialogsApi(payload);
+    if (reqId !== latestRequestId) return;
 
-    let rawItems: any[] = [];
-    let browseErrorMessage = "";
+    applyTariffFromPayload(res);
 
-    try {
-      const res = await apiRequest<BrowseApiResponse>(`/api/broadcast/browse${qs}`);
-      if (requestId !== latestRequestId) return;
+    const rawList = Array.isArray(res)
+        ? res
+        : res?.dialogs || res?.chats || res?.targets || res?.items || res?.data || [];
 
-      applyTariffFromPayload(res);
-      browseErrorMessage = res?.errorMessage ? String(res.errorMessage) : "";
-
-      rawItems = Array.isArray(res?.items)
-          ? res.items
-          : Array.isArray(res?.data)
-              ? res.data
-              : Array.isArray(res?.dialogs)
-                  ? res.dialogs
-                  : Array.isArray(res?.chats)
-                      ? res.chats
-                      : Array.isArray(res?.targets)
-                          ? res.targets
-                          : [];
-    } catch {
-      // /api/broadcast/browse mavjud bo'lmasa yoki 404 bo'lsa, dialoglardan olamiz
-    }
-
-    if (rawItems.length === 0) {
-      const tgRes = await getTelegramDialogsApi();
-      if (requestId !== latestRequestId) return;
-
-      const tgList = Array.isArray(tgRes)
-          ? tgRes
-          : Array.isArray(tgRes?.dialogs)
-              ? tgRes.dialogs
-              : [];
-      rawItems = tgList.map(mapTelegramDialogToTarget);
-    }
-
-    const mapped: TargetItem[] = rawItems
-        .map((it: any): TargetItem | null => {
-          const id = String(it?.id ?? it?.chatId ?? it?.peerId ?? it?.username ?? "").trim();
-          if (!id) return null;
-
-          const rawKind = String(it?.kind || it?.type || "").toLowerCase();
-          const kind: TargetKind =
-              rawKind === "channel"
-                  ? "channel"
-                  : rawKind === "group" || rawKind === "supergroup" || rawKind === "chat"
-                      ? "group"
-                      : "user";
-
-          const titleText = String(
-              it?.title ||
-              it?.name ||
-              [it?.firstName, it?.lastName].filter(Boolean).join(" ").trim() ||
-              (it?.username ? `@${it.username}` : id)
-          ).trim();
-
-          return { id, kind, title: titleText };
-        })
-        .filter((x): x is TargetItem => x !== null);
-
-    targetItems.value = mapped;
-
-    if (browseErrorMessage && mapped.length === 0) {
-      targetError.value = browseErrorMessage;
-    }
+    targetItems.value = Array.isArray(rawList)
+        ? rawList.map(mapTelegramDialogToTarget).filter((t: TargetItem) => Boolean(t.id))
+        : [];
   } catch (err) {
-    if (requestId !== latestRequestId) return;
+    if (reqId !== latestRequestId) return;
     targetError.value =
-        err instanceof Error ? err.message : "Manzillarni yuklashda xatolik";
+        err instanceof Error ? err.message : "Telegram dialoglarini yuklashda xatolik";
+    targetItems.value = [];
   } finally {
-    if (requestId === latestRequestId) {
+    if (reqId === latestRequestId) {
       loadingTargets.value = false;
     }
+  }
+}
+function onGroupInputFocus() {
+  showTargetPicker.value = true;
+  if (targetItems.value.length === 0 && !loadingTargets.value) {
+    fetchTargets(groupId.value.trim());
   }
 }
 
@@ -1263,7 +1115,7 @@ watch(groupId, (val) => {
   if (!showTargetPicker.value) return;
   if (browseDebounceTimer) clearTimeout(browseDebounceTimer);
   browseDebounceTimer = setTimeout(() => {
-    void loadBrowseTargets(val);
+    fetchTargets(val.trim());
   }, 250);
 });
 
@@ -1272,22 +1124,14 @@ function onSelectImages(event: Event) {
   const files = Array.from(input.files || []);
   imageLimitError.value = "";
 
-  if (files.length === 0) return;
-
   const limit = Math.max(1, maxImagesAllowed.value);
-  const remaining = limit - imagePreviews.value.length;
+  const availableSlots = Math.max(0, limit - imagePreviews.value.length);
 
-  if (remaining <= 0) {
-    imageLimitError.value = `Rasm limiti oshdi! Tarif bo'yicha eng ko'pi ${limit} ta rasm mumkin.`;
-    input.value = "";
-    return;
+  if (files.length > availableSlots) {
+    imageLimitError.value = `Tarif bo'yicha maksimal ${limit} ta rasm yuklash mumkin.`;
   }
 
-  const accepted = files.slice(0, remaining);
-  if (files.length > remaining) {
-    imageLimitError.value = `Tarif bo'yicha eng ko'pi ${limit} ta rasm mumkin. Ortib qolgan ${files.length - remaining} ta rasm olinmadi.`;
-  }
-
+  const accepted = files.slice(0, availableSlots);
   for (const file of accepted) {
     imagePreviews.value.push({
       file,
@@ -1316,15 +1160,11 @@ function clearImages() {
   imageLimitError.value = "";
 }
 
-async function fetchTasks() {
+async function loadTasks() {
   loadingTasks.value = true;
   try {
-    const res = await apiRequest<{ tasks?: TaskItem[] } | TaskItem[]>("/api/tasks");
-    if (Array.isArray(res)) {
-      tasks.value = res;
-    } else {
-      tasks.value = Array.isArray(res?.tasks) ? res.tasks : [];
-    }
+    const res = await apiRequest<{ tasks?: TaskItem[] }>("/api/tasks");
+    tasks.value = Array.isArray(res?.tasks) ? res.tasks : [];
   } catch (err) {
     errorMsg.value =
         err instanceof Error ? err.message : "E'lonlarni yuklashda xatolik";
@@ -1335,88 +1175,47 @@ async function fetchTasks() {
 
 async function onCreateAd() {
   errorMsg.value = "";
-  imageLimitError.value = "";
-  enforceSelectionLimit();
-  enforceImageLimit();
+  if (!validateInterval()) return;
 
-  if (!validateInterval()) {
-    errorMsg.value = intervalError.value;
+  const effectiveGroup =
+      groupId.value.trim() || String(selectedTargets.value[0]?.id || "").trim();
+
+  if (!effectiveGroup) {
+    errorMsg.value = "Kamida bitta manzil tanlang yoki Guruh/Kanal ID kiriting.";
     return;
   }
 
-  if (imagePreviews.value.length > maxImagesAllowed.value) {
-    const msg = `Rasm limiti oshdi! Tarif bo'yicha eng ko'pi ${maxImagesAllowed.value} ta rasm mumkin.`;
-    imageLimitError.value = msg;
-    errorMsg.value = msg;
-    return;
-  }
-
-  const manualRaw = groupId.value.trim();
-  const manualParts = manualRaw
-      ? manualRaw
-          .split(/[\s,;]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : [];
-
-  const combinedTargets: TargetItem[] = [...selectedTargets.value];
-  for (const part of manualParts) {
-    if (!combinedTargets.some((t) => t.id === part)) {
-      const kind: TargetKind = part.startsWith("@") ? "channel" : "group";
-      combinedTargets.push({ id: part, kind, title: part });
-    }
-  }
-
-  if (combinedTargets.length === 0) {
-    errorMsg.value = "Kamida bitta guruh, kanal yoki foydalanuvchi kiriting yoki tanlang.";
-    return;
-  }
-
-  if (combinedTargets.length > maxSelectable.value) {
-    errorMsg.value = `Manzil limiti oshdi! Tarif bo'yicha eng ko'pi ${maxSelectable.value} ta manzil mumkin.`;
+  if (!message.value.trim()) {
+    errorMsg.value = "Asosiy e'lon matnini kiriting.";
     return;
   }
 
   submitting.value = true;
   try {
-    const intervalSec = Math.round(Number(intervalMin.value) * 60);
-    const primaryGroupId = combinedTargets[0].id;
+    const formData = new FormData();
+    if (title.value.trim()) formData.append("title", title.value.trim());
+    formData.append("groupId", effectiveGroup);
+    formData.append("message", message.value.trim());
+    formData.append("intervalSec", String(Math.round(Number(intervalMin.value) * 60)));
 
-    let res: any;
-    if (imagePreviews.value.length > 0) {
-      const formData = new FormData();
-      if (title.value) formData.append("title", title.value);
-      formData.append("groupId", primaryGroupId);
-      formData.append("targets", JSON.stringify(combinedTargets));
-      formData.append("message", message.value);
-      formData.append("intervalSec", String(intervalSec));
-      for (const item of imagePreviews.value) {
-        formData.append("images", item.file, item.name);
-      }
-
-      res = await apiRequest<any>("/api/tasks", {
-        method: "POST",
-        body: formData,
-      });
-    } else {
-      res = await apiRequest<any>("/api/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          title: title.value || undefined,
-          groupId: primaryGroupId,
-          targets: combinedTargets,
-          message: message.value,
-          intervalSec,
-        }),
-      });
+    if (selectedTargets.value.length > 0) {
+      formData.append("targets", JSON.stringify(selectedTargets.value));
     }
 
-    const created: TaskItem | undefined = res?.task || (res?._id || res?.id ? res : undefined);
-    if (created) {
-      tasks.value = [created, ...tasks.value];
-      createdTaskId.value = String(created._id || created.id || "");
+    for (const img of imagePreviews.value) {
+      formData.append("images", img.file, img.name);
+    }
+
+    const res = await apiRequest<{ task?: TaskItem }>("/api/tasks", {
+      method: "POST",
+      body: formData,
+    });
+
+    if (res?.task) {
+      tasks.value.unshift(res.task);
+      createdTaskId.value = String(res.task._id || res.task.id || "");
     } else {
-      await fetchTasks();
+      await loadTasks();
     }
 
     title.value = "";
@@ -1434,6 +1233,7 @@ async function onCreateAd() {
 }
 
 async function onDeleteTask(taskId: string) {
+  if (!taskId) return;
   deletingId.value = taskId;
   errorMsg.value = "";
   try {
@@ -1444,35 +1244,35 @@ async function onDeleteTask(taskId: string) {
     }
   } catch (err) {
     errorMsg.value =
-        err instanceof Error ? err.message : "O'chirishda xatolik yuz berdi";
+        err instanceof Error ? err.message : "E'lonni o'chirishda xatolik yuz berdi";
   } finally {
     deletingId.value = null;
   }
 }
 
-function handleClickOutside(event: MouseEvent) {
+function handleDocumentClick(event: MouseEvent) {
   const target = event.target as Node | null;
   if (sourceBoxRef.value && target && !sourceBoxRef.value.contains(target)) {
     showTargetPicker.value = false;
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
+  document.addEventListener("click", handleDocumentClick);
   loadCopiedAdsFromStorage();
+  await fetchCurrentUserPlan();
   applyPendingAdDraftFromStorage();
-  void fetchCurrentUserPlan();
-  void fetchTasks();
-  document.addEventListener("click", handleClickOutside);
+  await loadTasks();
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener("click", handleClickOutside);
+  document.removeEventListener("click", handleDocumentClick);
   if (browseDebounceTimer) clearTimeout(browseDebounceTimer);
-  for (const item of imagePreviews.value) {
-    URL.revokeObjectURL(item.url);
-  }
+  clearImages();
 });
 </script>
+
+
 <style scoped>
 .tasks-page,
 .tasks-page * {
@@ -1751,7 +1551,80 @@ textarea {
   padding: 12px;
   background: #f9fafb;
 }
+/* Asosiy 2 ustunli layout: chapda manzillar (2 tadan bir qatorda), o'ngda chat */
+.dialogs-chat-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 1.15fr) minmax(360px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
 
+/* Chap ustun: har bir qatorda 2 ta kartochka */
+.dialogs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* O'ng ustun: chat oynasi va xabarlar ko'payganda ichki skrol */
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: 75vh;
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.chat-messages-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scroll-behavior: smooth;
+}
+
+/* Chiroyli va ixcham scrollbar */
+.chat-messages-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.chat-messages-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-messages-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+  border-radius: 999px;
+}
+
+.chat-messages-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.7);
+}
+
+/* Telefon yoki kichik ekranda 1 ustunga tushadi */
+@media (max-width: 900px) {
+  .dialogs-chat-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .dialogs-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .chat-panel {
+    max-height: 65vh;
+  }
+}
+
+@media (max-width: 520px) {
+  .dialogs-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .preview-head {
   display: flex;
   align-items: center;
@@ -1806,7 +1679,24 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.pause-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #d97706;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 600;
+  cursor: pointer;
+}
 
+.pause-btn:hover:not(:disabled) {
+  background: #fde68a;
+}
+
+.pause-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 /* Dialog contents va nusxalangan e'lonlar */
 .dialog-ads-split {
   display: grid;
@@ -1947,7 +1837,7 @@ textarea {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 

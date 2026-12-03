@@ -1,5 +1,118 @@
 <template>
   <div class="admin-page">
+    <!-- 1. Tariflar sozlamalari -->
+    <div class="admin-card">
+      <div class="admin-head">
+        <div>
+          <h2>Tariflar sozlamalari</h2>
+          <p class="sub">
+            FREE, PRO va ULTRA tariflarining limitlari, rasm hajmi, pauza va amal qilish muddatini boshqaring
+          </p>
+        </div>
+
+        <div class="head-tools">
+          <button
+              type="button"
+              class="btn-secondary"
+              :disabled="tariffsLoading"
+              @click="loadTariffs"
+          >
+            {{ tariffsLoading ? "Yuklanmoqda..." : "Yangilash" }}
+          </button>
+        </div>
+      </div>
+
+      <p v-if="tariffMsg" class="alert success">{{ tariffMsg }}</p>
+      <p v-if="tariffErr" class="alert error">{{ tariffErr }}</p>
+
+      <div class="tariff-grid">
+        <div
+            v-for="planKey in (['free', 'pro', 'ultra'] as const)"
+            :key="planKey"
+            class="tariff-box"
+        >
+          <div class="tariff-top">
+            <span class="plan-badge" :class="`plan-${planKey}`">
+              {{ planKey.toUpperCase() }}
+            </span>
+            <span class="tariff-title">{{ planTitle(planKey) }}</span>
+          </div>
+
+          <div class="tariff-fields">
+            <label class="field-item">
+              <span>Max manzillar (1 urinishda)</span>
+              <input
+                  v-model.number="tariffs[planKey].maxTargetsPerRun"
+                  type="number"
+                  min="1"
+                  step="1"
+              />
+            </label>
+
+            <label class="field-item">
+              <span>Max rasmlar soni</span>
+              <input
+                  v-model.number="tariffs[planKey].maxImages"
+                  type="number"
+                  min="0"
+                  step="1"
+              />
+            </label>
+
+            <label class="field-item">
+              <span>1 ta rasm max hajmi (MB)</span>
+              <input
+                  v-model.number="tariffs[planKey].maxImageSizeMb"
+                  type="number"
+                  min="0.5"
+                  step="0.5"
+              />
+            </label>
+
+            <label class="field-item">
+              <span>Ketma-ket yuborish pauzasi (ms)</span>
+              <input
+                  v-model.number="tariffs[planKey].sendDelayMs"
+                  type="number"
+                  min="0"
+                  step="100"
+              />
+            </label>
+
+            <label class="field-item">
+              <span>Cooldown / interval (sekund)</span>
+              <input
+                  v-model.number="tariffs[planKey].cooldownSec"
+                  type="number"
+                  min="1"
+                  step="1"
+              />
+            </label>
+
+            <label class="field-item">
+              <span>Amal qilish muddati (kun)</span>
+              <input
+                  v-model.number="tariffs[planKey].durationDays"
+                  type="number"
+                  min="1"
+                  step="1"
+              />
+            </label>
+          </div>
+
+          <button
+              type="button"
+              class="btn-primary"
+              :disabled="savingPlan === planKey"
+              @click="saveTariff(planKey)"
+          >
+            {{ savingPlan === planKey ? "Saqlanmoqda..." : `${planKey.toUpperCase()} ni saqlash` }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. Foydalanuvchilar tariflari -->
     <div class="admin-card">
       <div class="admin-head">
         <div>
@@ -15,6 +128,14 @@
               placeholder="Email yoki ism bo'yicha qidirish..."
           />
           <span class="count-pill">{{ filteredUsers.length }} ta foydalanuvchi</span>
+          <button
+              type="button"
+              class="btn-secondary"
+              :disabled="loading"
+              @click="loadUsers"
+          >
+            {{ loading ? "Yuklanmoqda..." : "Yangilash" }}
+          </button>
         </div>
       </div>
 
@@ -48,9 +169,9 @@
               <span class="role-badge">{{ formatRole(u.role) }}</span>
             </td>
             <td>
-                <span class="plan-badge" :class="`plan-${normalizePlan(u.plan)}`">
-                  {{ normalizePlan(u.plan).toUpperCase() }}
-                </span>
+              <span class="plan-badge" :class="`plan-${normalizePlan(u.plan)}`">
+                {{ normalizePlan(u.plan).toUpperCase() }}
+              </span>
             </td>
             <td class="td-right">
               <select
@@ -77,8 +198,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { apiRequest } from "../api/http";
+
+type PlanKey = "free" | "pro" | "ultra";
 
 interface AdminUser {
   _id?: string;
@@ -90,12 +213,53 @@ interface AdminUser {
   plan?: string;
 }
 
+interface TariffFormState {
+  maxTargetsPerRun: number;
+  maxImages: number;
+  maxImageSizeMb: number;
+  sendDelayMs: number;
+  cooldownSec: number;
+  durationDays: number;
+}
+
 const users = ref<AdminUser[]>([]);
 const loading = ref(false);
 const savingId = ref<string | null>(null);
 const searchQuery = ref("");
 const msg = ref("");
 const errMsg = ref("");
+
+const tariffsLoading = ref(false);
+const savingPlan = ref<PlanKey | null>(null);
+const tariffMsg = ref("");
+const tariffErr = ref("");
+
+const tariffs = reactive<Record<PlanKey, TariffFormState>>({
+  free: {
+    maxTargetsPerRun: 1,
+    maxImages: 1,
+    maxImageSizeMb: 5,
+    sendDelayMs: 3000,
+    cooldownSec: 7200,
+    durationDays: 3,
+  },
+  pro: {
+    maxTargetsPerRun: 10,
+    maxImages: 5,
+    maxImageSizeMb: 10,
+    sendDelayMs: 2000,
+    cooldownSec: 3600,
+    durationDays: 30,
+  },
+  ultra: {
+    maxTargetsPerRun: 25,
+    maxImages: 25,
+    maxImageSizeMb: 25,
+    sendDelayMs: 1500,
+    cooldownSec: 60,
+    durationDays: 30,
+  },
+});
 
 const filteredUsers = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
@@ -109,7 +273,13 @@ const filteredUsers = computed(() => {
   });
 });
 
-function normalizePlan(p?: string): "free" | "pro" | "ultra" {
+function planTitle(plan: PlanKey): string {
+  if (plan === "pro") return "Pro tarif";
+  if (plan === "ultra") return "Ultra tarif";
+  return "Bepul tarif";
+}
+
+function normalizePlan(p?: string): PlanKey {
   const v = String(p || "free").toLowerCase();
   if (v === "pro") return "pro";
   if (v === "ultra" || v === "vip") return "ultra";
@@ -125,6 +295,64 @@ function formatRole(role?: string): string {
 function avatarLetter(u: AdminUser): string {
   const label = (u.name || u.email || u.username || "U").trim();
   return label.charAt(0).toUpperCase() || "U";
+}
+
+async function loadTariffs() {
+  tariffsLoading.value = true;
+  tariffErr.value = "";
+  try {
+    const res = await apiRequest<any>("/api/admin/tariffs");
+    const list = Array.isArray(res?.tariffs) ? res.tariffs : [];
+    for (const item of list) {
+      const key = String(item?.plan || "").toLowerCase() as PlanKey;
+      if (key === "free" || key === "pro" || key === "ultra") {
+        tariffs[key] = {
+          maxTargetsPerRun: Number(item.maxTargetsPerRun ?? tariffs[key].maxTargetsPerRun),
+          maxImages: Number(item.maxImages ?? tariffs[key].maxImages),
+          maxImageSizeMb: Number(item.maxImageSizeMb ?? tariffs[key].maxImageSizeMb),
+          sendDelayMs: Number(item.sendDelayMs ?? tariffs[key].sendDelayMs),
+          cooldownSec: Number(
+              item.cooldownSec ??
+              Math.round((Number(item.cooldownMs ?? tariffs[key].cooldownSec * 1000)) / 1000)
+          ),
+          durationDays: Number(item.durationDays ?? tariffs[key].durationDays),
+        };
+      }
+    }
+  } catch (e: any) {
+    tariffErr.value = e?.message || "Tariflarni yuklashda xato";
+  } finally {
+    tariffsLoading.value = false;
+  }
+}
+
+async function saveTariff(plan: PlanKey) {
+  savingPlan.value = plan;
+  tariffMsg.value = "";
+  tariffErr.value = "";
+
+  const current = tariffs[plan];
+  try {
+    const res = await apiRequest<any>(`/api/admin/tariffs/${plan}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        maxTargetsPerRun: Number(current.maxTargetsPerRun),
+        maxImages: Number(current.maxImages),
+        maxImageSizeMb: Number(current.maxImageSizeMb),
+        sendDelayMs: Number(current.sendDelayMs),
+        cooldownSec: Number(current.cooldownSec),
+        durationDays: Number(current.durationDays),
+      }),
+    });
+
+    tariffMsg.value =
+        res?.message || `${plan.toUpperCase()} tarif sozlamalari saqlandi.`;
+    await loadTariffs();
+  } catch (e: any) {
+    tariffErr.value = e?.message || "Tarifni saqlashda xato";
+  } finally {
+    savingPlan.value = null;
+  }
 }
 
 async function loadUsers() {
@@ -160,6 +388,7 @@ async function onPlanChange(userId: string, newPlan: string) {
 }
 
 onMounted(() => {
+  void loadTariffs();
   void loadUsers();
 });
 </script>
@@ -207,9 +436,121 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
+.tariff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.tariff-box {
+  min-width: 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 16px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tariff-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tariff-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.tariff-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.field-item {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #475569;
+  font-weight: 500;
+}
+
+.field-item span {
+  line-height: 1.3;
+}
+
+.field-item input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+}
+
+.field-item input:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.btn-primary {
+  padding: 9px 14px;
+  border: none;
+  border-radius: 10px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.btn-secondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .search-input {
   width: 240px;
   max-width: 100%;
+  box-sizing: border-box;
   padding: 8px 12px;
   border: 1px solid #d1d5db;
   border-radius: 10px;
@@ -410,5 +751,11 @@ onMounted(() => {
   background: #f8fafc;
   border: 1px dashed #cbd5e1;
   border-radius: 12px;
+}
+
+@media (max-width: 520px) {
+  .tariff-fields {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
