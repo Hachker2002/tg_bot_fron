@@ -399,7 +399,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { apiRequest } from "../api/http";
+import { API_BASE, apiRequest } from "../api/http";
 import { getTelegramDialogsApi } from "../api/telegram";
 import { getMeApi } from "../api/auth";
 
@@ -457,7 +457,6 @@ const DEFAULT_MAX_IMAGES = 1;
 const COPIED_ADS_STORAGE_KEY = "tg_poster_copied_ads_v1";
 const PENDING_AD_DRAFT_KEY = "tg_poster_pending_ad_draft_v1";
 
-const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
 
 function mapTelegramDialogToTarget(d: any): TargetItem {
   const rawType = String(d?.type || d?.kind || "").toLowerCase();
