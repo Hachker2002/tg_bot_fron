@@ -55,13 +55,13 @@
             @click="activeIndex = idx"
         />
       </div>
-      <button type="button" class="promo-nav-btn" @click="nextSlide">→</button>
+      <button type="button" class="promo-nav-btn" @click="nextSlide()">→</button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { apiRequest } from "../api/http";
 
@@ -82,6 +82,24 @@ interface PublicPromoBanner {
 const router = useRouter();
 const banners = ref<PublicPromoBanner[]>([]);
 const activeIndex = ref(0);
+
+const AUTO_SLIDE_INTERVAL_MS = 2_000; // 1 daqiqa (masalan, 10 soniya uchun 10_000)
+let slideTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopAutoSlide() {
+  if (slideTimer) {
+    clearInterval(slideTimer);
+    slideTimer = null;
+  }
+}
+
+function startAutoSlide() {
+  stopAutoSlide();
+  if (activeBanners.value.length <= 1) return;
+  slideTimer = setInterval(() => {
+    nextSlide(false);
+  }, AUTO_SLIDE_INTERVAL_MS);
+}
 
 function detectMediaType(rawType: unknown, rawUrl: unknown): MediaKind {
   const url = typeof rawUrl === "string" ? rawUrl.trim() : "";
@@ -145,15 +163,21 @@ function onActionClick(item: PublicPromoBanner, e: MouseEvent) {
   }
 }
 
+
+
 function prevSlide() {
   if (activeBanners.value.length <= 1) return;
   activeIndex.value =
       (activeIndex.value - 1 + activeBanners.value.length) % activeBanners.value.length;
+  startAutoSlide();
 }
 
-function nextSlide() {
+function nextSlide(resetTimer = true) {
   if (activeBanners.value.length <= 1) return;
   activeIndex.value = (activeIndex.value + 1) % activeBanners.value.length;
+  if (resetTimer) {
+    startAutoSlide();
+  }
 }
 
 function normalizeItem(raw: PublicPromoBanner): PublicPromoBanner {
@@ -192,7 +216,13 @@ async function fetchPublicBanners() {
 }
 
 onMounted(() => {
-  void fetchPublicBanners();
+  void fetchPublicBanners().then(() => {
+    startAutoSlide();
+  });
+});
+
+onUnmounted(() => {
+  stopAutoSlide();
 });
 </script>
 

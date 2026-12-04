@@ -1359,7 +1359,41 @@ input[type="search"] {
   background: #fef3c7;
   color: #b45309;
 }
+.dialogs-split-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: stretch;
+}
 
+@media (min-width: 900px) {
+  .dialogs-split-layout.has-drawer {
+    grid-template-columns: minmax(320px, 1.15fr) minmax(360px, 1fr);
+    align-items: start;
+  }
+
+  .dialogs-split-layout.has-drawer .dialog-grid {
+    align-self: start;
+  }
+
+  .desktop-split-drawer {
+    position: sticky;
+    top: 16px;
+    /* Chap ustun bilan bir xil balandlikda ko'rinishi uchun */
+    height: 100%;
+    min-height: 420px;
+    max-height: calc(100vh - 140px);
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+  }
+
+  .desktop-split-drawer .tg-messages-stream {
+    flex: 1;
+    overflow-y: auto;
+    min-height: 0;
+  }
+}
 .type-badge.user {
   background: #dcfce7;
   color: #15803d;
@@ -1380,7 +1414,25 @@ input[type="search"] {
   font-size: 12px;
   color: #64748b;
 }
+.dialog-card {
+  min-width: 0;
+  overflow: hidden;
+}
 
+.dialog-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dialog-meta span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 55%;
+}
 .tg-chat-drawer {
   background: #ffffff;
   border: 1px solid #e5e7eb;
