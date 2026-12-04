@@ -110,9 +110,9 @@
                     :key="item.id"
                     class="target-option"
                     :class="{
-                      checked: isTargetSelected(item.id),
-                      disabled: !isTargetSelected(item.id) && isLimitReached,
-                    }"
+                    checked: isTargetSelected(item.id),
+                    disabled: !isTargetSelected(item.id) && isLimitReached,
+                  }"
                     @click="toggleTarget(item)"
                 >
                   <input
@@ -165,6 +165,7 @@
           <div class="field-col">
             <label>Rasmlar (maksimum {{ maxImagesAllowed }} ta)</label>
             <input
+                class="combo-input-box"
                 type="file"
                 accept="image/*"
                 multiple
@@ -267,11 +268,11 @@
     <div v-else-if="tasks.length > 0" class="tasks-list">
       <div
           v-for="task in tasks"
-          :key="task._id || task.id"
+          :key="getTaskId(task)"
           class="card task-card"
       >
         <p
-            v-if="createdTaskId && String(task._id || task.id) === createdTaskId"
+            v-if="createdTaskId && getTaskId(task) === createdTaskId"
             class="success card-created-badge"
         >
           E'lon yaratildi!
@@ -296,20 +297,20 @@
           </div>
 
           <div class="task-actions">
-            <span class="status-badge" :class="{ active: task.isActive !== false }">
-              {{ task.isActive !== false ? "Faol" : "Pauzada" }}
+            <span class="status-badge" :class="{ active: isTaskActive(task) }">
+              {{ isTaskActive(task) ? "Faol" : "Pauzada" }}
             </span>
 
             <button
                 type="button"
                 class="pause-btn"
-                :disabled="togglingId === String(task._id || task.id)"
+                :disabled="togglingId === getTaskId(task)"
                 @click="onToggleTaskPause(task)"
             >
               {{
-                togglingId === String(task._id || task.id)
+                togglingId === getTaskId(task)
                     ? "Yangilanmoqda..."
-                    : task.isActive !== false
+                    : isTaskActive(task)
                         ? "Pauza"
                         : "Davom ettirish"
               }}
@@ -326,15 +327,15 @@
             <button
                 type="button"
                 class="danger-btn"
-                :disabled="deletingId === (task._id || task.id)"
-                @click="onDeleteTask(String(task._id || task.id))"
+                :disabled="deletingId === getTaskId(task)"
+                @click="onDeleteTask(getTaskId(task))"
             >
-              {{ deletingId === (task._id || task.id) ? "O'chirilmoqda..." : "O'chirish" }}
+              {{ deletingId === getTaskId(task) ? "O'chirilmoqda..." : "O'chirish" }}
             </button>
           </div>
         </div>
 
-        <div v-if="editingTaskId === String(task._id || task.id)" class="edit-box">
+        <div v-if="editingTaskId === getTaskId(task)" class="edit-box">
           <input
               v-model.trim="editForm.title"
               type="text"
@@ -366,7 +367,7 @@
                   type="button"
                   class="save-btn"
                   :disabled="savingEdit"
-                  @click="saveEditTask(String(task._id || task.id))"
+                  @click="saveEditTask(getTaskId(task))"
               >
                 {{ savingEdit ? "Saqlanmoqda..." : "Saqlash" }}
               </button>
@@ -402,6 +403,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import { apiRequest } from "../api/http";
 import { getTelegramDialogsApi } from "../api/telegram";
 import { getMeApi } from "../api/auth";
+import { useAuthStore } from "../stores/auth";
 
 type TargetKind = "user" | "group" | "channel";
 type MediaItemType = "text" | "image" | "video";
@@ -445,6 +447,8 @@ interface TaskItem {
   message: string;
   intervalSec: number;
   isActive?: boolean;
+  paused?: boolean;
+  status?: string;
   images?: string[];
   imagePaths?: string[];
   imagePath?: string;
@@ -454,10 +458,42 @@ const DEFAULT_MIN_INTERVAL_SEC = 60;
 const DEFAULT_MAX_INTERVAL_SEC = 86400;
 const DEFAULT_MAX_SELECTABLE = 1;
 const DEFAULT_MAX_IMAGES = 1;
+const PLAN_EXPIRED_MESSAGE = "Tarif tugadi, boshqa sotvoling";
 const COPIED_ADS_STORAGE_KEY = "tg_poster_copied_ads_v1";
 const PENDING_AD_DRAFT_KEY = "tg_poster_pending_ad_draft_v1";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
+
+const auth = useAuthStore();
+
+function getTaskId(task: TaskItem): string {
+  return String(task?._id || task?.id || "");
+}
+
+function isTaskActive(task: TaskItem): boolean {
+  const raw = task?.isActive as unknown;
+  if (raw === false || raw === "false" || raw === 0) return false;
+  if (task?.paused === true || String(task?.status || "").toLowerCase() === "paused") {
+    return false;
+  }
+  return true;
+}
+
+function isCurrentUserPlanExpired(): boolean {
+  const u = (auth.state?.user || {}) as Record<string, unknown>;
+  const rawExpire =
+      u.planExpiresAt ??
+      u.expiresAt ??
+      u.subscriptionExpiresAt ??
+      u.plan_expires_at ??
+      u.expires_at ??
+      null;
+
+  if (!rawExpire) return false;
+  const time = new Date(String(rawExpire)).getTime();
+  if (Number.isNaN(time)) return false;
+  return time <= Date.now();
+}
 
 function mapTelegramDialogToTarget(d: any): TargetItem {
   const rawType = String(d?.type || d?.kind || "").toLowerCase();
@@ -508,33 +544,36 @@ function getTaskTargetLabels(task: TaskItem): string[] {
   return Array.from(new Set(labels));
 }
 
+function normalizeMediaSrc(raw: unknown): string {
+  const str = String(raw || "").trim();
+  if (!str) return "";
+
+  if (
+      str.startsWith("data:") ||
+      str.startsWith("blob:") ||
+      str.startsWith("http://") ||
+      str.startsWith("https://")
+  ) {
+    return str;
+  }
+
+  const normalizedSlash = str.replace(/\\/g, "/");
+  const uploadsIdx = normalizedSlash.indexOf("uploads/");
+  const clean =
+      uploadsIdx >= 0
+          ? normalizedSlash.slice(uploadsIdx)
+          : normalizedSlash.replace(/^\/+/, "");
+
+  return API_BASE ? `${API_BASE}/${clean}` : `/${clean}`;
+}
+
 function getTaskImages(task: TaskItem): string[] {
-  const rawList: string[] = [];
+  const rawList: unknown[] = [];
   if (Array.isArray(task.images)) rawList.push(...task.images);
   if (Array.isArray(task.imagePaths)) rawList.push(...task.imagePaths);
   if (task.imagePath) rawList.push(task.imagePath);
 
-  return Array.from(
-      new Set(
-          rawList
-              .map((p) => String(p || "").trim())
-              .filter(Boolean)
-              .map((p) => {
-                if (
-                    p.startsWith("data:") ||
-                    p.startsWith("blob:") ||
-                    p.startsWith("http://") ||
-                    p.startsWith("https://")
-                ) {
-                  return p;
-                }
-                const clean = p.replace(/\\/g, "/").replace(/^\/+/, "");
-                return clean.startsWith("uploads/")
-                    ? `${API_BASE}/${clean}`
-                    : `${API_BASE}/uploads/${clean}`;
-              })
-      )
-  );
+  return Array.from(new Set(rawList.map(normalizeMediaSrc).filter(Boolean)));
 }
 
 const tasks = ref<TaskItem[]>([]);
@@ -627,7 +666,9 @@ const maxImagesAllowed = computed(() => {
 });
 
 const isLimitReached = computed(() => selectedTargets.value.length >= maxSelectable.value);
-const planLabel = computed(() => `${currentPlanName.value.toUpperCase()} (max ${maxSelectable.value})`);
+const planLabel = computed(
+    () => `${currentPlanName.value.toUpperCase()} (max ${maxSelectable.value})`
+);
 
 const filteredTargets = computed(() => {
   const q = groupId.value.trim().toLowerCase();
@@ -782,7 +823,7 @@ function toggleCreateForm() {
 
 function startEditTask(task: TaskItem) {
   errorMsg.value = "";
-  editingTaskId.value = String(task._id || task.id);
+  editingTaskId.value = getTaskId(task);
   editForm.title = String(task.title || "");
   editForm.message = String(task.message || "");
   editForm.intervalMin = Math.max(
@@ -825,9 +866,9 @@ async function saveEditTask(taskId: string) {
       }),
     });
 
-    const idx = tasks.value.findIndex((t) => String(t._id || t.id) === taskId);
+    const idx = tasks.value.findIndex((t) => getTaskId(t) === taskId);
     if (idx !== -1 && res?.task) {
-      tasks.value[idx] = res.task;
+      tasks.value[idx] = { ...tasks.value[idx], ...res.task };
     } else if (idx !== -1) {
       tasks.value[idx] = {
         ...tasks.value[idx],
@@ -847,10 +888,15 @@ async function saveEditTask(taskId: string) {
 }
 
 async function onToggleTaskPause(task: TaskItem) {
-  const taskId = String(task._id || task.id || "");
+  const taskId = getTaskId(task);
   if (!taskId) return;
 
-  const nextActive = task.isActive === false;
+  const nextActive = !isTaskActive(task);
+  if (nextActive && isCurrentUserPlanExpired()) {
+    errorMsg.value = PLAN_EXPIRED_MESSAGE;
+    return;
+  }
+
   togglingId.value = taskId;
   errorMsg.value = "";
 
@@ -860,10 +906,18 @@ async function onToggleTaskPause(task: TaskItem) {
       body: JSON.stringify({ isActive: nextActive }),
     });
 
-    const idx = tasks.value.findIndex((t) => String(t._id || t.id) === taskId);
+    const idx = tasks.value.findIndex((t) => getTaskId(t) === taskId);
     if (idx !== -1) {
-      tasks.value[idx] = res?.task
-          ? res.task
+      const updatedFromApi = res?.task;
+      tasks.value[idx] = updatedFromApi
+          ? {
+            ...tasks.value[idx],
+            ...updatedFromApi,
+            isActive:
+                typeof updatedFromApi.isActive === "boolean"
+                    ? updatedFromApi.isActive
+                    : nextActive,
+          }
           : { ...tasks.value[idx], isActive: nextActive };
     }
   } catch (err) {
@@ -1072,31 +1126,34 @@ function applyPendingAdDraftFromStorage() {
     // ignore
   }
 }
-
-async function fetchTargets(searchQuery = "") {
+async function fetchTelegramTargets(query = "") {
   const reqId = ++latestRequestId;
   loadingTargets.value = true;
   targetError.value = "";
-
   try {
-    const trimmed = searchQuery.trim();
-    const payload = trimmed ? ({ q: trimmed, search: trimmed } as any) : ({} as any);
-    const res: any = await getTelegramDialogsApi(payload);
+    const trimmedQuery = query.trim();
+    const res: any = await (getTelegramDialogsApi as any)(
+        trimmedQuery ? { query: trimmedQuery, search: trimmedQuery } : {}
+    );
     if (reqId !== latestRequestId) return;
-
-    applyTariffFromPayload(res);
 
     const rawList = Array.isArray(res)
         ? res
-        : res?.dialogs || res?.chats || res?.targets || res?.items || res?.data || [];
+        : Array.isArray(res?.dialogs)
+            ? res.dialogs
+            : Array.isArray(res?.chats)
+                ? res.chats
+                : Array.isArray(res?.items)
+                    ? res.items
+                    : [];
 
-    targetItems.value = Array.isArray(rawList)
-        ? rawList.map(mapTelegramDialogToTarget).filter((t: TargetItem) => Boolean(t.id))
-        : [];
+    targetItems.value = rawList
+        .map(mapTelegramDialogToTarget)
+        .filter((t: TargetItem) => Boolean(t.id));
   } catch (err) {
     if (reqId !== latestRequestId) return;
     targetError.value =
-        err instanceof Error ? err.message : "Telegram dialoglarini yuklashda xatolik";
+        err instanceof Error ? err.message : "Telegram manzillarini yuklashda xatolik";
     targetItems.value = [];
   } finally {
     if (reqId === latestRequestId) {
@@ -1104,10 +1161,11 @@ async function fetchTargets(searchQuery = "") {
     }
   }
 }
+
 function onGroupInputFocus() {
   showTargetPicker.value = true;
   if (targetItems.value.length === 0 && !loadingTargets.value) {
-    fetchTargets(groupId.value.trim());
+    fetchTelegramTargets(groupId.value.trim());
   }
 }
 
@@ -1115,23 +1173,30 @@ watch(groupId, (val) => {
   if (!showTargetPicker.value) return;
   if (browseDebounceTimer) clearTimeout(browseDebounceTimer);
   browseDebounceTimer = setTimeout(() => {
-    fetchTargets(val.trim());
+    fetchTelegramTargets(val.trim());
   }, 250);
 });
 
-function onSelectImages(event: Event) {
-  const input = event.target as HTMLInputElement;
+function onSelectImages(e: Event) {
+  const input = e.target as HTMLInputElement;
   const files = Array.from(input.files || []);
-  imageLimitError.value = "";
+  input.value = "";
+  if (files.length === 0) return;
 
+  imageLimitError.value = "";
   const limit = Math.max(1, maxImagesAllowed.value);
   const availableSlots = Math.max(0, limit - imagePreviews.value.length);
 
-  if (files.length > availableSlots) {
-    imageLimitError.value = `Tarif bo'yicha maksimal ${limit} ta rasm yuklash mumkin.`;
+  if (availableSlots === 0) {
+    imageLimitError.value = `Rasm limiti oshdi! Tarif bo'yicha eng ko'pi ${limit} ta rasm mumkin.`;
+    return;
   }
 
   const accepted = files.slice(0, availableSlots);
+  if (files.length > availableSlots) {
+    imageLimitError.value = `Faqat ${availableSlots} ta rasm qo'shildi (tarif limiti: ${limit} ta).`;
+  }
+
   for (const file of accepted) {
     imagePreviews.value.push({
       file,
@@ -1139,16 +1204,14 @@ function onSelectImages(event: Event) {
       name: file.name,
     });
   }
-
-  input.value = "";
 }
 
-function removeImage(index: number) {
-  const target = imagePreviews.value[index];
-  if (target) {
-    URL.revokeObjectURL(target.url);
+function removeImage(idx: number) {
+  const item = imagePreviews.value[idx];
+  if (item) {
+    URL.revokeObjectURL(item.url);
   }
-  imagePreviews.value.splice(index, 1);
+  imagePreviews.value.splice(idx, 1);
   imageLimitError.value = "";
 }
 
@@ -1160,50 +1223,49 @@ function clearImages() {
   imageLimitError.value = "";
 }
 
-async function loadTasks() {
-  loadingTasks.value = true;
-  try {
-    const res = await apiRequest<{ tasks?: TaskItem[] }>("/api/tasks");
-    tasks.value = Array.isArray(res?.tasks) ? res.tasks : [];
-  } catch (err) {
-    errorMsg.value =
-        err instanceof Error ? err.message : "E'lonlarni yuklashda xatolik";
-  } finally {
-    loadingTasks.value = false;
-  }
-}
-
 async function onCreateAd() {
   errorMsg.value = "";
-  if (!validateInterval()) return;
+  createdTaskId.value = null;
 
-  const effectiveGroup =
-      groupId.value.trim() || String(selectedTargets.value[0]?.id || "").trim();
-
-  if (!effectiveGroup) {
-    errorMsg.value = "Kamida bitta manzil tanlang yoki Guruh/Kanal ID kiriting.";
+  if (isCurrentUserPlanExpired()) {
+    errorMsg.value = PLAN_EXPIRED_MESSAGE;
     return;
   }
 
-  if (!message.value.trim()) {
-    errorMsg.value = "Asosiy e'lon matnini kiriting.";
+  if (!validateInterval()) {
+    errorMsg.value = intervalError.value;
+    return;
+  }
+
+  const resolvedGroupId =
+      selectedTargets.value[0]?.id || groupId.value.trim();
+
+  if (!resolvedGroupId || !message.value.trim()) {
+    errorMsg.value = "Manzil (ID/@username) va e'lon matni majburiy.";
     return;
   }
 
   submitting.value = true;
   try {
     const formData = new FormData();
-    if (title.value.trim()) formData.append("title", title.value.trim());
-    formData.append("groupId", effectiveGroup);
-    formData.append("message", message.value.trim());
-    formData.append("intervalSec", String(Math.round(Number(intervalMin.value) * 60)));
+    if (title.value.trim()) {
+      formData.append("title", title.value.trim());
+    }
+    formData.append("groupId", resolvedGroupId);
+    formData.append("message", message.value);
+    formData.append(
+        "intervalSec",
+        String(Math.round(Number(intervalMin.value) * 60))
+    );
 
     if (selectedTargets.value.length > 0) {
       formData.append("targets", JSON.stringify(selectedTargets.value));
     }
 
     for (const img of imagePreviews.value) {
-      formData.append("images", img.file, img.name);
+      if (img?.file instanceof File) {
+        formData.append("images", img.file);
+      }
     }
 
     const res = await apiRequest<{ task?: TaskItem }>("/api/tasks", {
@@ -1213,9 +1275,7 @@ async function onCreateAd() {
 
     if (res?.task) {
       tasks.value.unshift(res.task);
-      createdTaskId.value = String(res.task._id || res.task.id || "");
-    } else {
-      await loadTasks();
+      createdTaskId.value = getTaskId(res.task);
     }
 
     title.value = "";
@@ -1225,8 +1285,10 @@ async function onCreateAd() {
     clearImages();
     showCreateForm.value = false;
   } catch (err) {
-    errorMsg.value =
-        err instanceof Error ? err.message : "E'lon yaratishda xatolik yuz berdi";
+    const rawErr = err instanceof Error ? err.message : "E'lon yaratishda xatolik";
+    errorMsg.value = rawErr.toLowerCase().includes("tarif")
+        ? PLAN_EXPIRED_MESSAGE
+        : rawErr;
   } finally {
     submitting.value = false;
   }
@@ -1238,9 +1300,9 @@ async function onDeleteTask(taskId: string) {
   errorMsg.value = "";
   try {
     await apiRequest(`/api/tasks/${taskId}`, { method: "DELETE" });
-    tasks.value = tasks.value.filter((t) => String(t._id || t.id) !== taskId);
-    if (createdTaskId.value === taskId) {
-      createdTaskId.value = null;
+    tasks.value = tasks.value.filter((t) => getTaskId(t) !== taskId);
+    if (editingTaskId.value === taskId) {
+      editingTaskId.value = null;
     }
   } catch (err) {
     errorMsg.value =
@@ -1250,8 +1312,22 @@ async function onDeleteTask(taskId: string) {
   }
 }
 
-function handleDocumentClick(event: MouseEvent) {
-  const target = event.target as Node | null;
+async function loadTasks() {
+  loadingTasks.value = true;
+  errorMsg.value = "";
+  try {
+    const res = await apiRequest<{ tasks?: TaskItem[] }>("/api/tasks");
+    tasks.value = Array.isArray(res?.tasks) ? res.tasks : [];
+  } catch (err) {
+    errorMsg.value =
+        err instanceof Error ? err.message : "E'lonlarni yuklashda xatolik yuz berdi";
+  } finally {
+    loadingTasks.value = false;
+  }
+}
+
+function handleDocumentClick(e: MouseEvent) {
+  const target = e.target as Node | null;
   if (sourceBoxRef.value && target && !sourceBoxRef.value.contains(target)) {
     showTargetPicker.value = false;
   }
@@ -1260,38 +1336,31 @@ function handleDocumentClick(event: MouseEvent) {
 onMounted(async () => {
   document.addEventListener("click", handleDocumentClick);
   loadCopiedAdsFromStorage();
-  await fetchCurrentUserPlan();
   applyPendingAdDraftFromStorage();
+  await fetchCurrentUserPlan();
   await loadTasks();
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener("click", handleDocumentClick);
   if (browseDebounceTimer) clearTimeout(browseDebounceTimer);
-  clearImages();
+  for (const item of imagePreviews.value) {
+    URL.revokeObjectURL(item.url);
+  }
 });
 </script>
 
-
 <style scoped>
-.tasks-page,
-.tasks-page * {
-  box-sizing: border-box;
-}
-
 .tasks-page {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 20px 16px 56px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .page-head {
   display: flex;
-  align-items: center;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
@@ -1299,105 +1368,78 @@ onBeforeUnmount(() => {
 .page-head h2 {
   margin: 0;
   font-size: 22px;
-  font-weight: 700;
-  color: #111827;
 }
 
 .sub {
   margin: 4px 0 0;
-  font-size: 13.5px;
   color: #6b7280;
+  font-size: 14px;
 }
 
-.card {
-  background: #ffffff;
+.card,
+.empty-card {
+  background: #fff;
   border: 1px solid #e5e7eb;
   border-radius: 12px;
-  padding: 20px;
+  padding: 16px;
+}
+
+.empty-card {
+  text-align: center;
+  color: #6b7280;
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .grid-2 {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
 }
 
 .field-col {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-width: 0;
 }
 
-label {
-  font-size: 14px;
-  font-weight: 500;
+.field-col label {
+  font-size: 13px;
+  font-weight: 600;
   color: #374151;
 }
 
-input[type="text"],
-input[type="number"],
-input[type="file"],
-textarea {
+.field-col input[type="text"],
+.field-col input[type="number"],
+.field-col textarea {
   width: 100%;
-  min-width: 0;
-  padding: 10px 13px;
+  box-sizing: border-box;
   border: 1px solid #d1d5db;
-  border-radius: 10px;
-  background: #ffffff;
+  border-radius: 8px;
+  padding: 9px 12px;
   font-size: 14px;
-  color: #111827;
+  font-family: inherit;
 }
 
-input:focus,
-textarea:focus {
-  outline: none;
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
-}
-
-textarea {
-  resize: vertical;
-}
-
-.field-hint {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  color: #6b7280;
-}
-
-.field-hint-error {
-  margin: 2px 0 0;
-}
-
-/* Combo input + dropdown */
 .source-dropdown-wrap {
   position: relative;
 }
 
 .combo-input-box {
-  min-height: 42px;
-  padding: 6px 10px;
-  border: 1px solid #d1d5db;
-  border-radius: 10px;
-  background: #ffffff;
+  min-height: 25px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: #fff;
   cursor: text;
-}
-
-.combo-input-box:focus-within {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
 .in-input-chip {
@@ -1407,68 +1449,53 @@ textarea {
   background: #eff6ff;
   color: #1d4ed8;
   border: 1px solid #bfdbfe;
-  border-radius: 7px;
-  padding: 3px 8px;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.in-chip-text {
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 12px;
 }
 
 .in-chip-remove {
   border: none;
   background: transparent;
-  color: #1d4ed8;
+  color: inherit;
   cursor: pointer;
   padding: 0;
-  font-size: 12px;
-  line-height: 1;
+  font-size: 11px;
 }
 
 .combo-text-input {
   flex: 1;
-  min-width: 120px;
+  min-width: 140px;
   border: none !important;
-  box-shadow: none !important;
-  padding: 4px 2px !important;
+  outline: none;
+  padding: 2px 4px !important;
   font-size: 14px;
-  background: transparent !important;
 }
 
 .target-dropdown {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 4px);
   left: 0;
   right: 0;
-  z-index: 30;
-  background: #ffffff;
+  z-index: 25;
+  background: #fff;
   border: 1px solid #d1d5db;
-  border-radius: 12px;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12);
   padding: 12px;
-  max-height: 320px;
-  overflow-y: auto;
 }
 
 .target-picker-head {
   display: flex;
-  align-items: flex-start;
   justify-content: space-between;
+  align-items: flex-start;
   gap: 8px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #f3f4f6;
+  margin-bottom: 8px;
 }
 
 .target-picker-head h3 {
   margin: 0;
   font-size: 14px;
-  font-weight: 700;
-  color: #111827;
 }
 
 .picker-meta {
@@ -1479,33 +1506,47 @@ textarea {
 .picker-actions {
   display: flex;
   gap: 8px;
-  align-items: center;
+}
+
+.link-btn {
+  border: none;
+  background: transparent;
+  color: #2563eb;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.picker-empty {
+  padding: 12px;
+  font-size: 13px;
+  color: #6b7280;
+  text-align: center;
 }
 
 .target-list {
+  max-height: 220px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 8px;
 }
 
 .target-option {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 7px 8px;
   border-radius: 8px;
   cursor: pointer;
   font-size: 13px;
-  transition: background 0.12s ease;
 }
 
-.target-option:hover:not(.disabled) {
-  background: #f9fafb;
+.target-option:hover {
+  background: #f3f4f6;
 }
 
-.target-option.checked,
-.target-option.active {
+.target-option.checked {
   background: #eff6ff;
 }
 
@@ -1517,121 +1558,46 @@ textarea {
 .target-kind {
   font-size: 11px;
   font-weight: 700;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: #f3f4f6;
+  background: #e5e7eb;
   color: #374151;
+  padding: 2px 6px;
+  border-radius: 6px;
 }
 
 .target-title {
   flex: 1;
-  font-weight: 600;
-  color: #111827;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .target-id {
-  font-size: 11.5px;
+  font-size: 11px;
   color: #6b7280;
 }
 
-.picker-empty {
-  padding: 18px 10px;
-  text-align: center;
-  font-size: 13px;
+.field-hint {
+  margin: 0;
+  font-size: 12px;
   color: #6b7280;
 }
 
-/* Rasmlar preview */
+.field-hint-error {
+  margin: 0;
+  font-size: 12px;
+}
+
 .preview-section {
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  padding: 12px;
-  background: #f9fafb;
-}
-/* Asosiy 2 ustunli layout: chapda manzillar (2 tadan bir qatorda), o'ngda chat */
-.dialogs-chat-layout {
-  display: grid;
-  grid-template-columns: minmax(320px, 1.15fr) minmax(360px, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-
-/* Chap ustun: har bir qatorda 2 ta kartochka */
-.dialogs-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-/* O'ng ustun: chat oynasi va xabarlar ko'payganda ichki skrol */
-.chat-panel {
   display: flex;
   flex-direction: column;
-  max-height: 75vh;
-  overflow: hidden;
-  border-radius: 12px;
+  gap: 8px;
 }
 
-.chat-messages-scroll {
-  flex: 1;
-  min-height: 0;
-  max-height: 62vh;
-  overflow-y: auto;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  scroll-behavior: smooth;
-}
-
-/* Chiroyli va ixcham scrollbar */
-.chat-messages-scroll::-webkit-scrollbar {
-  width: 6px;
-}
-
-.chat-messages-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.chat-messages-scroll::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.45);
-  border-radius: 999px;
-}
-
-.chat-messages-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.7);
-}
-
-/* Telefon yoki kichik ekranda 1 ustunga tushadi */
-@media (max-width: 900px) {
-  .dialogs-chat-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .dialogs-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .chat-panel {
-    max-height: 65vh;
-  }
-}
-
-@media (max-width: 520px) {
-  .dialogs-grid {
-    grid-template-columns: 1fr;
-  }
-}
 .preview-head {
   display: flex;
-  align-items: center;
   justify-content: space-between;
+  align-items: center;
   font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 10px;
 }
 
 .preview-grid {
@@ -1642,121 +1608,79 @@ textarea {
 
 .preview-item {
   position: relative;
-  background: #ffffff;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   overflow: hidden;
-  padding: 4px;
+  background: #f9fafb;
 }
 
 .preview-item img {
   width: 100%;
-  height: 84px;
+  height: 90px;
   object-fit: cover;
-  border-radius: 6px;
   display: block;
 }
 
 .remove-img-btn {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 4px;
+  right: 4px;
   width: 22px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: 50%;
   border: none;
   background: rgba(17, 24, 39, 0.75);
-  color: #ffffff;
+  color: #fff;
   font-size: 11px;
   cursor: pointer;
 }
 
 .img-name {
-  margin-top: 4px;
+  padding: 4px 6px;
   font-size: 11px;
   color: #4b5563;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pause-btn {
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid #d97706;
-  background: #fef3c7;
-  color: #92400e;
-  font-weight: 600;
-  cursor: pointer;
-}
 
-.pause-btn:hover:not(:disabled) {
-  background: #fde68a;
-}
-
-.pause-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-/* Dialog contents va nusxalangan e'lonlar */
 .dialog-ads-split {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 16px;
+  display: flex;
+  flex-direction: column;
 }
 
 .detail-head {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
+  align-items: center;
+  margin-bottom: 10px;
 }
 
 .detail-head h4 {
-  margin: 4px 0 0;
-  font-size: 16px;
-  font-weight: 700;
-  color: #111827;
+  margin: 0;
 }
 
 .content-items-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .content-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 8px 10px;
   border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  background: #f9fafb;
-}
-
-.content-media-box {
-  flex-shrink: 0;
-}
-
-.content-thumb,
-.content-video {
-  width: 64px;
-  height: 64px;
-  object-fit: cover;
   border-radius: 8px;
-  display: block;
 }
 
 .type-pill {
-  display: inline-block;
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
-  background: #e0e7ff;
-  color: #3730a3;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: #e5e7eb;
 }
 
 .content-body {
@@ -1765,14 +1689,14 @@ textarea {
 }
 
 .content-text {
-  font-size: 13.5px;
-  color: #111827;
-  word-break: break-word;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .content-meta {
-  margin-top: 4px;
-  font-size: 11.5px;
+  font-size: 11px;
   color: #6b7280;
 }
 
@@ -1780,51 +1704,30 @@ textarea {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
 }
 
 .copy-state-pill {
-  padding: 3px 8px;
-  border-radius: 999px;
   font-size: 11px;
-  font-weight: 700;
   background: #dcfce7;
-  color: #15803d;
+  color: #166534;
+  padding: 2px 7px;
+  border-radius: 999px;
 }
 
-.copy-btn,
-.mini-use-btn {
-  padding: 6px 11px;
-  border-radius: 8px;
-  border: 1px solid #2563eb;
-  background: #ffffff;
-  color: #1d4ed8;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.copy-btn.copied {
-  border-color: #16a34a;
-  background: #dcfce7;
-  color: #15803d;
-}
-
+.mini-use-btn,
 .mini-del-btn {
-  border: 1px solid #fca5a5;
-  background: #fef2f2;
-  color: #b91c1c;
-  border-radius: 7px;
-  padding: 4px 8px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  border-radius: 6px;
+  padding: 3px 8px;
   font-size: 12px;
   cursor: pointer;
 }
 
-/* E'lonlar ro'yxati */
 .tasks-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .task-card {
@@ -1833,25 +1736,29 @@ textarea {
   gap: 10px;
 }
 
+.card-created-badge {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .task-top {
   display: flex;
-  align-items: flex-start;
   justify-content: space-between;
-  gap: 5px;
+  align-items: flex-start;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .task-top h4 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  color: #111827;
+  font-size: 17px;
 }
 
 .task-meta {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #6b7280;
+  color: #4b5563;
 }
 
 .task-targets {
@@ -1865,7 +1772,7 @@ textarea {
   font-size: 12px;
   background: #f3f4f6;
   color: #1f2937;
-  padding: 3px 9px;
+  padding: 3px 8px;
   border-radius: 999px;
 }
 
@@ -1881,21 +1788,113 @@ textarea {
   font-weight: 700;
   padding: 4px 10px;
   border-radius: 999px;
-  background: #f3f4f6;
-  color: #4b5563;
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .status-badge.active {
   background: #dcfce7;
-  color: #15803d;
+  color: #166534;
+}
+
+.primary-btn,
+.pause-btn,
+.edit-btn,
+.danger-btn,
+.save-btn,
+.cancel-btn {
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.primary-btn,
+.save-btn {
+  background: #2563eb;
+  color: #fff;
+}
+
+.pause-btn {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.edit-btn,
+.cancel-btn {
+  background: #f9fafb;
+  border-color: #d1d5db;
+  color: #111827;
+}
+
+.danger-btn {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.link-danger {
+  border: none;
+  background: transparent;
+  color: #dc2626;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+}
+
+.edit-input,
+.edit-textarea,
+.edit-num {
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 14px;
+  font-family: inherit;
+  background: #fff;
+}
+
+.edit-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.edit-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.edit-num {
+  width: 90px;
+}
+
+.edit-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .task-msg {
   margin: 0;
+  white-space: pre-wrap;
   font-size: 14px;
-  line-height: 1.5;
   color: #1f2937;
-  white-space: pre-line;
 }
 
 .task-thumbs {
@@ -1905,131 +1904,11 @@ textarea {
 }
 
 .task-thumbs img {
-  width: 78px;
-  height: 78px;
+  width: 96px;
+  height: 96px;
   object-fit: cover;
   border-radius: 8px;
   border: 1px solid #e5e7eb;
-}
-
-/* Tahrirlash formasi */
-.edit-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-}
-
-.edit-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.edit-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.edit-num {
-  width: 90px !important;
-}
-
-.edit-actions {
-  display: flex;
-  gap: 8px;
-}
-
-/* Tugmalar va xabarlar */
-.primary-btn {
-  padding: 10px 18px;
-  background: #2563eb;
-  color: #ffffff;
-  border: none;
-  border-radius: 10px;
-  font-weight: 600;
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.edit-btn {
-  padding: 7px 12px;
-  background: #f3f4f6;
-  color: #1f2937;
-  border: 1px solid #d1d5db;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.danger-btn {
-  padding: 7px 12px;
-  background: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fca5a5;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.save-btn {
-  padding: 7px 14px;
-  background: #16a34a;
-  color: #ffffff;
-  border: none;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.cancel-btn {
-  padding: 7px 12px;
-  background: #ffffff;
-  color: #374151;
-  border: 1px solid #d1d5db;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.link-btn {
-  border: none;
-  background: transparent;
-  color: #2563eb;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 2px 4px;
-}
-
-.link-danger {
-  border: none;
-  background: transparent;
-  color: #dc2626;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 2px 4px;
-}
-
-.empty-card {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  padding: 24px;
-  text-align: center;
-  color: #6b7280;
 }
 
 .error {
@@ -2040,29 +1919,11 @@ textarea {
 
 .success {
   color: #15803d;
-  font-size: 13px;
-  font-weight: 600;
-  margin: 0;
 }
 
-.card-created-badge {
-  background: #dcfce7;
-  padding: 6px 10px;
-  border-radius: 8px;
-}
-
-button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .grid-2 {
     grid-template-columns: 1fr;
-  }
-
-  .content-row {
-    flex-wrap: wrap;
   }
 }
 </style>

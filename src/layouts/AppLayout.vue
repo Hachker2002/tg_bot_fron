@@ -4,9 +4,11 @@
     <div v-if="menuOpen" class="backdrop" @click="menuOpen = false"></div>
 
     <aside class="sidebar" :class="{ open: menuOpen }">
-      <div class="sidebar-header">
-        <div class="brand">TG Poster SaaS</div>
-        <button class="close-btn" @click="menuOpen = false" aria-label="Yopish">✕</button>
+      <div class="sidebar-top">
+        <div class="sidebar-header">
+          <div class="brand">TG Poster SaaS</div>
+          <button class="close-btn" @click="menuOpen = false" aria-label="Yopish">✕</button>
+        </div>
       </div>
 
       <nav class="nav" @click="closeMobileMenu">
@@ -41,7 +43,21 @@
           <div class="user-meta" v-if="auth.state.user">
             <span class="user-email">{{ auth.state.user.email }}</span>
             <span class="badge role">{{ auth.state.user.role }}</span>
-            <span class="badge plan">{{ auth.state.user.plan }}</span>
+
+            <!-- Tarif muddati eslatmasi (Desktop + Mobil) -->
+            <div
+                class="plan-timer-box"
+                :class="planStatusClass"
+                :title="isPlanExpired ? 'Tarif tugadi, boshqa sotvoling' : formattedExpireDate"
+            >
+              <span class="plan-timer-label">Tarif:</span>
+              <span class="plan-timer-value">{{ planRemainingText }}</span>
+              <span v-if="formattedExpireDate" class="plan-timer-date">
+                ({{ formattedExpireDate }})
+              </span>
+            </div>
+
+            <span class="badge plan">{{ auth.state.user.plan || "free" }}</span>
           </div>
           <button class="btn-logout" @click="handleLogout">Chiqish</button>
         </div>
@@ -55,13 +71,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 
 const auth = useAuthStore();
 const router = useRouter();
 const menuOpen = ref(false);
+const nowTick = ref(Date.now());
+
+let clockTimer: ReturnType<typeof setInterval> | null = null;
 
 function closeMobileMenu() {
   menuOpen.value = false;
@@ -71,6 +90,92 @@ function handleLogout() {
   auth.logout();
   router.push("/login");
 }
+
+function resolvePlanExpireRaw(): unknown {
+  const u = auth.state.user as Record<string, unknown> | null;
+  if (!u) return null;
+  return (
+      u.planExpiresAt ??
+      u.expiresAt ??
+      u.subscriptionExpiresAt ??
+      u.plan_expires_at ??
+      u.expires_at ??
+      null
+  );
+}
+
+const expireDateObj = computed<Date | null>(() => {
+  const raw = resolvePlanExpireRaw();
+  if (!raw) return null;
+  const d = new Date(String(raw));
+  return Number.isNaN(d.getTime()) ? null : d;
+});
+
+const formattedExpireDate = computed(() => {
+  if (!expireDateObj.value) return "";
+  return expireDateObj.value.toLocaleString("uz-UZ", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+});
+
+const diffMs = computed<number | null>(() => {
+  if (!expireDateObj.value) return null;
+  return expireDateObj.value.getTime() - nowTick.value;
+});
+
+const isPlanExpired = computed<boolean>(() => {
+  return diffMs.value !== null && diffMs.value <= 0;
+});
+
+const planRemainingText = computed(() => {
+  if (diffMs.value === null || !formattedExpireDate.value) {
+    return "Muddat ko‘rsatilmagan";
+  }
+
+  if (diffMs.value <= 0) {
+    return `Tugagan: ${formattedExpireDate.value}`;
+  }
+
+  return `Tugash: ${formattedExpireDate.value}`;
+});
+
+const planStatusClass = computed(() => {
+  if (diffMs.value === null) return "is-neutral";
+  if (diffMs.value <= 0) return "is-expired";
+  const daysLeft = diffMs.value / (1000 * 60 * 60 * 24);
+  if (daysLeft <= 3) return "is-warning";
+  return "is-active";
+});
+
+async function refreshUserProfile() {
+  const anyAuth = auth as any;
+  if (typeof anyAuth.fetchMe === "function") {
+    try {
+      await anyAuth.fetchMe();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+onMounted(async () => {
+  await refreshUserProfile();
+  nowTick.value = Date.now();
+  clockTimer = setInterval(() => {
+    nowTick.value = Date.now();
+  }, 60_000);
+});
+
+onUnmounted(() => {
+  if (clockTimer) {
+    clearInterval(clockTimer);
+    clockTimer = null;
+  }
+});
 </script>
 
 <style scoped>
@@ -89,11 +194,15 @@ function handleLogout() {
   flex-shrink: 0;
 }
 
+.sidebar-top {
+  margin-bottom: 20px;
+}
+
 .sidebar-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 24px;
+  margin-bottom: 12px;
 }
 
 .brand {
@@ -161,6 +270,7 @@ function handleLogout() {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .mobile-title {
@@ -172,8 +282,9 @@ function handleLogout() {
 .right-top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-left: auto;
+  min-width: 0;
 }
 
 .user-meta {
@@ -189,6 +300,52 @@ function handleLogout() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.plan-timer-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.plan-timer-box.is-active {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.plan-timer-box.is-warning {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.plan-timer-box.is-expired {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.plan-timer-label {
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.plan-timer-value {
+  font-weight: 700;
+}
+
+.plan-timer-date {
+  font-size: 11px;
+  opacity: 0.8;
 }
 
 .badge {
@@ -216,6 +373,7 @@ function handleLogout() {
   border-radius: 8px;
   font-size: 14px;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .content {
@@ -230,7 +388,6 @@ function handleLogout() {
   display: none;
 }
 
-/* TELEFON VA PLANSHET UCHUN */
 @media (max-width: 768px) {
   .menu-btn,
   .close-btn,
@@ -240,8 +397,36 @@ function handleLogout() {
     justify-content: center;
   }
 
-  .user-email {
+  .user-email,
+  .role,
+  .plan-timer-label,
+  .plan-timer-date,
+  .badge.plan {
     display: none;
+  }
+
+  .topbar {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .right-top {
+    gap: 6px;
+  }
+
+  .user-meta {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .plan-timer-box {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .btn-logout {
+    padding: 5px 8px;
+    font-size: 12px;
   }
 
   .sidebar {
@@ -256,10 +441,6 @@ function handleLogout() {
 
   .sidebar.open {
     transform: translateX(0);
-  }
-
-  .role {
-    display: none;
   }
 
   .backdrop {

@@ -1,5 +1,7 @@
 <template>
   <div class="dashboard" v-if="auth.state.user">
+    <!-- "Akkaunt ulangan" kartasining PASTIDA chiqadigan reklama banneri (faqat oddiy userda) -->
+    <PromoBannerBar v-if="!isAdminUser" />
     <section class="tg-page">
       <div class="header-row">
         <h3>Telegram ulash va dialoglar</h3>
@@ -159,8 +161,7 @@
           </div>
         </div>
 
-        <!-- "Akkaunt ulangan" kartasining PASTIDA chiqadigan reklama banneri (faqat oddiy userda) -->
-        <PromoBannerBar v-if="!isAdminUser" />
+
 
         <p v-if="errorMsg" class="error">{{ errorMsg }}</p>
 

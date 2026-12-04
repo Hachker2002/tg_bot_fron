@@ -52,7 +52,7 @@
             type="button"
             class="promo-dot"
             :class="{ active: idx === activeIndex }"
-            @click="activeIndex = idx"
+            @click="goToSlide(idx)"
         />
       </div>
       <button type="button" class="promo-nav-btn" @click="nextSlide()">→</button>
@@ -83,7 +83,7 @@ const router = useRouter();
 const banners = ref<PublicPromoBanner[]>([]);
 const activeIndex = ref(0);
 
-const AUTO_SLIDE_INTERVAL_MS = 2_000; // 1 daqiqa (masalan, 10 soniya uchun 10_000)
+const AUTO_SLIDE_INTERVAL_MS = 2_000;
 let slideTimer: ReturnType<typeof setInterval> | null = null;
 
 function stopAutoSlide() {
@@ -163,7 +163,11 @@ function onActionClick(item: PublicPromoBanner, e: MouseEvent) {
   }
 }
 
-
+function goToSlide(idx: number) {
+  if (activeBanners.value.length === 0) return;
+  activeIndex.value = idx;
+  startAutoSlide();
+}
 
 function prevSlide() {
   if (activeBanners.value.length <= 1) return;
@@ -233,16 +237,44 @@ onUnmounted(() => {
 
 .global-promo-banner {
   position: relative;
-  min-height: 124px;
+  min-height: 160px;
   border-radius: 16px;
   background: linear-gradient(125deg, #0f172a 0%, #1d4ed8 55%, #7c3aed 100%);
   background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
   color: #ffffff;
   overflow: hidden;
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.22);
   border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+/* Logotip / afisha rasmlari qirqilmasdan to'liq ko'rinishi uchun */
+.global-promo-banner.has-bg-media {
+  min-height: 280px;
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+
+}
+
+/* Matnlar (REKLAMA, sarlavha, tavsif) o'qilishi uchun chap tomonda yumshoq qoraytirish */
+.global-promo-banner.has-bg-media .promo-overlay {
+  background: linear-gradient(
+      90deg,
+      rgba(15, 23, 42, 0.72) 0%,
+      rgba(15, 23, 42, 0.18) 38%,
+      rgba(15, 23, 42, 0.05) 65%,
+      rgba(15, 23, 42, 0.25) 100%
+  );
+}
+
+.global-promo-banner.has-bg-media .promo-glow {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .global-promo-banner.has-bg-media {
+    min-height: 230px;
+  }
 }
 
 .promo-bg-video {
@@ -260,11 +292,12 @@ onUnmounted(() => {
   inset: 0;
   background: linear-gradient(
       90deg,
-      rgba(9, 13, 28, 0.84) 0%,
-      rgba(15, 23, 42, 0.6) 55%,
-      rgba(15, 23, 42, 0.4) 100%
+      rgba(9, 13, 28, 0.75) 0%,
+      rgba(15, 23, 42, 0.35) 55%,
+      rgba(15, 23, 42, 0.55) 100%
   );
   z-index: 1;
+  pointer-events: none;
 }
 
 .global-promo-banner:not(.has-bg-media) .promo-overlay {
@@ -287,6 +320,8 @@ onUnmounted(() => {
   position: relative;
   z-index: 2;
   padding: 18px 22px;
+  min-height: inherit;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -386,5 +421,25 @@ onUnmounted(() => {
 .promo-dot.active {
   width: 20px;
   background: #2563eb;
+}
+
+@media (max-width: 640px) {
+  .global-promo-banner.has-bg-media {
+    min-height: 190px;
+  }
+
+  .promo-inner {
+    padding: 14px 16px;
+    align-items: flex-start;
+  }
+
+  .promo-title {
+    font-size: 16px;
+  }
+
+  .promo-btn {
+    width: 100%;
+    text-align: center;
+  }
 }
 </style>
