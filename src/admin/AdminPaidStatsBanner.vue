@@ -124,17 +124,17 @@
                 </div>
               </td>
               <td>
-                  <span class="plan-badge" :class="`plan-${normalizePlan(u.plan)}`">
-                    {{ normalizePlan(u.plan).toUpperCase() }}
-                  </span>
+                <span class="plan-badge" :class="`plan-${normalizePlan(u.plan)}`">
+                  {{ normalizePlan(u.plan).toUpperCase() }}
+                </span>
               </td>
               <td>
                 <span class="date-txt">{{ formatExpiry(u.planExpiresAt) }}</span>
               </td>
               <td class="td-right">
-                  <span class="status-chip" :class="expiryClass(u.planExpiresAt)">
-                    {{ expiryLabel(u.planExpiresAt) }}
-                  </span>
+                <span class="status-chip" :class="expiryClass(u.planExpiresAt)">
+                  {{ expiryLabel(u.planExpiresAt) }}
+                </span>
               </td>
             </tr>
             </tbody>
@@ -168,7 +168,13 @@
               :disabled="savingBanner"
               @click="saveBanner"
           >
-            {{ savingBanner ? "Saqlanmoqda..." : "Bannerni saqlash" }}
+            {{
+              savingBanner
+                  ? "Saqlanmoqda..."
+                  : editingBannerId
+                      ? "Bannerni yangilash"
+                      : "Bannerni saqlash"
+            }}
           </button>
         </div>
       </div>
@@ -241,91 +247,116 @@
       <!-- Joylangan e'lon / banner ro'yxati (Tahrirlash va O'chirish bilan) -->
       <div class="published-section">
         <div class="section-row">
-          <h3>Joylangan banner / e'lon</h3>
-          <div v-if="hasPublishedBanner" class="banner-actions">
+          <h3>Joylangan bannerlar ({{ banners.length }})</h3>
+          <div class="banner-actions">
             <button
                 type="button"
-                class="btn-edit"
-                @click="startEditBanner"
+                class="btn-secondary"
+                @click="resetBannerForm"
             >
-              Tahrirlash
+              + Yangi banner formasi
             </button>
             <button
+                v-if="banners.length > 0"
                 type="button"
                 class="btn-delete"
-                :disabled="deletingBanner"
-                @click="deleteBanner"
+                :disabled="deletingAllBanners"
+                @click="deleteAllBanners"
             >
-              {{ deletingBanner ? "O‘chirilmoqda..." : "O‘chirish" }}
+              {{ deletingAllBanners ? "O‘chirilmoqda..." : "Barchasini o‘chirish" }}
             </button>
           </div>
         </div>
 
-        <div v-if="hasPublishedBanner" class="published-card">
-          <div class="published-top">
-            <span class="status-chip" :class="savedBanner.enabled ? 'chip-ok' : 'chip-warn'">
-              {{ savedBanner.enabled ? "Faol (ko‘rinmoqda)" : "O‘chirilgan" }}
-            </span>
-            <span class="media-tag">
-              Media: {{ mediaTypeLabel(savedBanner.mediaType, savedBanner.mediaUrl) }}
-            </span>
-          </div>
-
-          <!-- Video yoki Rasm/GIF to'liq orqa fonda -->
+        <div v-if="banners.length > 0" class="banners-stack">
           <div
-              class="hero-banner"
-              :class="{
-              'has-bg-media': effectiveMediaType(savedBanner) !== 'none' && Boolean(savedBanner.mediaUrl),
-            }"
-              :style="bannerBgStyle(savedBanner)"
+              v-for="(item, index) in banners"
+              :key="bannerItemId(item, index)"
+              class="published-card"
           >
-            <video
-                v-if="effectiveMediaType(savedBanner) === 'video' && savedBanner.mediaUrl"
-                :src="savedBanner.mediaUrl"
-                class="hero-bg-video"
-                autoplay
-                muted
-                loop
-                playsinline
-            />
-
-            <div class="hero-overlay"></div>
-            <div class="hero-glow"></div>
-
-            <div class="hero-inner">
-              <div class="hero-content">
-                <span v-if="savedBanner.badge" class="hero-badge">
-                  ✦ {{ savedBanner.badge }}
+            <div class="published-top">
+              <div class="published-badges">
+                <span class="status-chip" :class="item.enabled ? 'chip-ok' : 'chip-warn'">
+                  {{ item.enabled ? "Faol (ko‘rinmoqda)" : "O‘chirilgan" }}
                 </span>
-                <strong class="hero-title">
-                  {{ savedBanner.title || "Sarlavhasiz e'lon" }}
-                </strong>
-                <p v-if="savedBanner.description" class="hero-desc">
-                  {{ savedBanner.description }}
-                </p>
-                <small v-if="savedBanner.ctaUrl" class="hero-url">
-                  Havola: {{ savedBanner.ctaUrl }}
-                </small>
+                <span class="media-tag">
+                  #{{ index + 1 }} • Media: {{ mediaTypeLabel(item.mediaType, item.mediaUrl) }}
+                </span>
               </div>
 
-              <div class="hero-right">
-                <a
-                    v-if="savedBanner.ctaText"
-                    :href="resolveBannerHref(savedBanner.ctaUrl)"
-                    class="hero-cta"
-                    :target="isExternalUrl(savedBanner.ctaUrl) ? '_blank' : undefined"
-                    :rel="isExternalUrl(savedBanner.ctaUrl) ? 'noopener noreferrer' : undefined"
-                    @click="onBannerCtaClick($event, savedBanner.ctaUrl)"
+              <div class="banner-actions">
+                <button
+                    type="button"
+                    class="btn-edit"
+                    @click="startEditBanner(item)"
                 >
-                  {{ savedBanner.ctaText }} →
-                </a>
+                  Tahrirlash
+                </button>
+                <button
+                    type="button"
+                    class="btn-delete"
+                    :disabled="deletingBannerId === bannerItemId(item, index)"
+                    @click="deleteBanner(item, index)"
+                >
+                  {{ deletingBannerId === bannerItemId(item, index) ? "O‘chirilmoqda..." : "O‘chirish" }}
+                </button>
+              </div>
+            </div>
+
+            <!-- Video yoki Rasm/GIF to'liq orqa fonda -->
+            <div
+                class="hero-banner"
+                :class="{
+                  'has-bg-media': effectiveMediaType(item) !== 'none' && Boolean(item.mediaUrl),
+                }"
+                :style="bannerBgStyle(item)"
+            >
+              <video
+                  v-if="effectiveMediaType(item) === 'video' && item.mediaUrl"
+                  :src="item.mediaUrl"
+                  class="hero-bg-video"
+                  autoplay
+                  muted
+                  loop
+                  playsinline
+              />
+
+              <div class="hero-overlay"></div>
+              <div class="hero-glow"></div>
+
+              <div class="hero-inner">
+                <div class="hero-content">
+                  <span v-if="item.badge" class="hero-badge">
+                    ✦ {{ item.badge }}
+                  </span>
+                  <strong class="hero-title">
+                    {{ item.title || "Sarlavhasiz e'lon" }}
+                  </strong>
+                  <p v-if="item.description" class="hero-desc">
+                    {{ item.description }}
+                  </p>
+
+                </div>
+
+                <div class="hero-right">
+                  <a
+                      v-if="item.ctaText"
+                      :href="resolveBannerHref(item.ctaUrl)"
+                      class="hero-cta"
+                      :target="isExternalUrl(item.ctaUrl) ? '_blank' : undefined"
+                      :rel="isExternalUrl(item.ctaUrl) ? 'noopener noreferrer' : undefined"
+                      @click="onBannerCtaClick($event, item.ctaUrl)"
+                  >
+                    {{ item.ctaText }} →
+                  </a>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
         <div v-else class="empty-box">
-          Hozircha joylangan reklama banneri yo‘q. Yuqoridagi forma orqali yangi banner qo‘shing.
+          Hozircha joylangan reklama bannerlari yo‘q. Yuqoridagi forma orqali yangi banner qo‘shing.
         </div>
       </div>
     </div>
@@ -361,6 +392,12 @@ interface PromoBannerForm {
   mediaUrl: string;
 }
 
+interface PromoBannerItem extends PromoBannerForm {
+  _id?: string;
+  id?: string;
+  order?: number;
+}
+
 function createEmptyBanner(): PromoBannerForm {
   return {
     enabled: true,
@@ -381,29 +418,14 @@ const usersErr = ref("");
 const paidFilter = ref<"all" | "pro" | "ultra">("all");
 
 const savingBanner = ref(false);
-const deletingBanner = ref(false);
 const bannerSavedMsg = ref("");
 const bannerErrMsg = ref("");
 
 const banner = reactive<PromoBannerForm>(createEmptyBanner());
-const savedBanner = reactive<PromoBannerForm>({
-  enabled: false,
-  badge: "",
-  title: "",
-  description: "",
-  ctaText: "",
-  ctaUrl: "",
-  mediaType: "none",
-  mediaUrl: "",
-});
-
-const hasPublishedBanner = computed(() => {
-  return Boolean(
-      savedBanner.title.trim() ||
-      savedBanner.description.trim() ||
-      savedBanner.mediaUrl.trim()
-  );
-});
+const banners = ref<PromoBannerItem[]>([]);
+const editingBannerId = ref<string | null>(null);
+const deletingBannerId = ref<string | null>(null);
+const deletingAllBanners = ref(false);
 
 function resolveBannerHref(url?: string): string {
   const clean = String(url || "").trim();
@@ -629,37 +651,49 @@ function onBannerFileChange(e: Event) {
   reader.readAsDataURL(file);
 }
 
-function applyItemToState(item: any) {
-  const url = typeof item?.mediaUrl === "string" ? item.mediaUrl : "";
-  const normalized: PromoBannerForm = {
-    enabled: Boolean(item?.enabled),
-    badge: typeof item?.badge === "string" ? item.badge : "REKLAMA",
-    title: typeof item?.title === "string" ? item.title : "",
-    description: typeof item?.description === "string" ? item.description : "",
-    ctaText: typeof item?.ctaText === "string" ? item.ctaText : "",
-    ctaUrl: typeof item?.ctaUrl === "string" ? item.ctaUrl : "",
-    mediaType: detectMediaTypeFromData(item?.mediaType, url),
-    mediaUrl: url,
-  };
-
-  Object.assign(savedBanner, normalized);
-  if (normalized.title || normalized.description || normalized.mediaUrl) {
-    Object.assign(banner, normalized);
-  }
+function bannerItemId(item: PromoBannerItem, index?: number): string {
+  const id = String(item._id || item.id || "").trim();
+  if (id) return id;
+  return index !== undefined ? `banner-${index}` : "";
 }
 
-function startEditBanner() {
+function normalizeBannerRecord(raw: any, index = 0): PromoBannerItem {
+  const url = typeof raw?.mediaUrl === "string" ? raw.mediaUrl.trim() : "";
+  return {
+    _id: raw?._id ? String(raw._id) : undefined,
+    id: raw?.id ? String(raw.id) : undefined,
+    enabled: raw?.enabled === undefined ? true : Boolean(raw.enabled),
+    badge: typeof raw?.badge === "string" ? raw.badge : "REKLAMA",
+    title: typeof raw?.title === "string" ? raw.title : "",
+    description: typeof raw?.description === "string" ? raw.description : "",
+    ctaText: typeof raw?.ctaText === "string" ? raw.ctaText : "Batafsil",
+    ctaUrl: typeof raw?.ctaUrl === "string" ? raw.ctaUrl : "",
+    mediaType: detectMediaTypeFromData(raw?.mediaType, url),
+    mediaUrl: url,
+    order: Number.isFinite(Number(raw?.order)) ? Number(raw.order) : index,
+  };
+}
+
+function resetBannerForm() {
+  editingBannerId.value = null;
+  Object.assign(banner, createEmptyBanner());
+}
+
+function startEditBanner(item: PromoBannerItem) {
+  editingBannerId.value = String(item._id || item.id || "").trim() || null;
   Object.assign(banner, {
-    enabled: savedBanner.enabled,
-    badge: savedBanner.badge,
-    title: savedBanner.title,
-    description: savedBanner.description,
-    ctaText: savedBanner.ctaText,
-    ctaUrl: savedBanner.ctaUrl,
-    mediaType: savedBanner.mediaType,
-    mediaUrl: savedBanner.mediaUrl,
+    enabled: Boolean(item.enabled),
+    badge: item.badge || "REKLAMA",
+    title: item.title || "",
+    description: item.description || "",
+    ctaText: item.ctaText || "Batafsil",
+    ctaUrl: item.ctaUrl || "",
+    mediaType: detectMediaTypeFromData(item.mediaType, item.mediaUrl),
+    mediaUrl: item.mediaUrl || "",
   });
-  bannerSavedMsg.value = "Banner tahrirlash uchun formaga yuklandi.";
+  bannerSavedMsg.value = editingBannerId.value
+      ? "Banner tahrirlash uchun formaga yuklandi."
+      : "Nusxa formaga yuklandi (yangi banner sifatida saqlanadi).";
   setTimeout(() => {
     bannerSavedMsg.value = "";
   }, 2500);
@@ -678,15 +712,25 @@ async function loadUsers() {
   }
 }
 
-async function loadBanner() {
+async function loadBanners() {
   bannerErrMsg.value = "";
   try {
-    const res = await apiRequest<{ banner?: any }>("/api/admin/promo-banner");
-    if (res?.banner) {
-      applyItemToState(res.banner);
+    const res = await apiRequest<{ banners?: any[]; banner?: any }>("/api/admin/promo-banners");
+    if (Array.isArray(res?.banners)) {
+      banners.value = res.banners.map((b, idx) => normalizeBannerRecord(b, idx));
+      return;
+    }
+
+    const fallback = await apiRequest<{ banners?: any[]; banner?: any }>("/api/admin/promo-banner");
+    if (Array.isArray(fallback?.banners)) {
+      banners.value = fallback.banners.map((b, idx) => normalizeBannerRecord(b, idx));
+    } else if (fallback?.banner && (fallback.banner.title || fallback.banner.mediaUrl)) {
+      banners.value = [normalizeBannerRecord(fallback.banner, 0)];
+    } else {
+      banners.value = [];
     }
   } catch {
-    // Banner hali saqlanmagan bo'lsa bo'sh holatda qoladi
+    banners.value = [];
   }
 }
 
@@ -698,7 +742,7 @@ async function saveBanner() {
   const cleanUrl = banner.mediaUrl.trim();
   const finalMediaType = cleanUrl ? detectMediaTypeFromData(banner.mediaType, cleanUrl) : "none";
 
-  const payload: PromoBannerForm = {
+  const payload = {
     enabled: banner.enabled,
     badge: banner.badge,
     title: banner.title,
@@ -707,22 +751,38 @@ async function saveBanner() {
     ctaUrl: banner.ctaUrl,
     mediaType: finalMediaType,
     mediaUrl: cleanUrl,
+    order: banners.value.length,
   };
 
   try {
-    const res = await apiRequest<{ message?: string; banner?: any }>("/api/admin/promo-banner", {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
+    if (editingBannerId.value) {
+      const res = await apiRequest<{ message?: string; banner?: any }>(
+          `/api/admin/promo-banners/${editingBannerId.value}`,
+          {
+            method: "PUT",
+            body: JSON.stringify(payload),
+          }
+      );
 
-    if (res?.banner) {
-      applyItemToState(res.banner);
+      const updatedItem = normalizeBannerRecord(
+          res?.banner || { ...payload, _id: editingBannerId.value }
+      );
+      banners.value = banners.value.map((b) =>
+          String(b._id || b.id) === editingBannerId.value ? updatedItem : b
+      );
+      bannerSavedMsg.value = res?.message || "Banner yangilandi!";
     } else {
-      Object.assign(savedBanner, payload);
+      const res = await apiRequest<{ message?: string; banner?: any }>("/api/admin/promo-banners", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
+      const createdItem = normalizeBannerRecord(res?.banner || payload, banners.value.length);
+      banners.value = [...banners.value, createdItem];
+      bannerSavedMsg.value = res?.message || "Yangi banner qo‘shildi!";
     }
 
-    bannerSavedMsg.value =
-        res?.message || "Banner saqlandi va chiroyli ko‘rinishda joylandi!";
+    resetBannerForm();
     setTimeout(() => {
       bannerSavedMsg.value = "";
     }, 3500);
@@ -733,40 +793,33 @@ async function saveBanner() {
   }
 }
 
-async function deleteBanner() {
-  const confirmed = window.confirm("Joylangan reklama bannerini o‘chirmoqchimisiz?");
+async function deleteBanner(item: PromoBannerItem, index: number) {
+  const id = String(item._id || item.id || "").trim();
+  const confirmed = window.confirm(
+      `"${item.title || `#${index + 1}`}" bannerini o‘chirmoqchimisiz?`
+  );
   if (!confirmed) return;
 
-  deletingBanner.value = true;
+  const rowKey = bannerItemId(item, index);
+  deletingBannerId.value = rowKey;
   bannerSavedMsg.value = "";
   bannerErrMsg.value = "";
 
   try {
-    await apiRequest("/api/admin/promo-banner", {
-      method: "PUT",
-      body: JSON.stringify({
-        enabled: false,
-        badge: "",
-        title: "",
-        description: "",
-        ctaText: "",
-        ctaUrl: "",
-        mediaType: "none",
-        mediaUrl: "",
-      }),
-    });
+    if (id) {
+      await apiRequest(`/api/admin/promo-banners/${id}`, {
+        method: "DELETE",
+      });
+      banners.value = banners.value.filter(
+          (b) => String(b._id || b.id || "").trim() !== id
+      );
+    } else {
+      banners.value = banners.value.filter((_, idx) => idx !== index);
+    }
 
-    Object.assign(savedBanner, {
-      enabled: false,
-      badge: "",
-      title: "",
-      description: "",
-      ctaText: "",
-      ctaUrl: "",
-      mediaType: "none",
-      mediaUrl: "",
-    });
-    Object.assign(banner, createEmptyBanner());
+    if (editingBannerId.value && editingBannerId.value === id) {
+      resetBannerForm();
+    }
 
     bannerSavedMsg.value = "Reklama banneri o‘chirildi.";
     setTimeout(() => {
@@ -775,12 +828,43 @@ async function deleteBanner() {
   } catch (e: any) {
     bannerErrMsg.value = e?.message || "Bannerni o‘chirishda xatolik yuz berdi.";
   } finally {
-    deletingBanner.value = false;
+    deletingBannerId.value = null;
   }
 }
+
+async function deleteAllBanners() {
+  const confirmed = window.confirm("Barcha joylangan reklama bannerlarini o‘chirmoqchimisiz?");
+  if (!confirmed) return;
+
+  deletingAllBanners.value = true;
+  bannerSavedMsg.value = "";
+  bannerErrMsg.value = "";
+
+  try {
+    const ids = banners.value
+        .map((b) => String(b._id || b.id || "").trim())
+        .filter(Boolean);
+
+    await Promise.all(
+        ids.map((id) => apiRequest(`/api/admin/promo-banners/${id}`, { method: "DELETE" }))
+    );
+
+    banners.value = [];
+    resetBannerForm();
+    bannerSavedMsg.value = "Barcha bannerlar o‘chirildi.";
+    setTimeout(() => {
+      bannerSavedMsg.value = "";
+    }, 3000);
+  } catch (e: any) {
+    bannerErrMsg.value = e?.message || "Bannerlarni o‘chirishda xatolik yuz berdi.";
+  } finally {
+    deletingAllBanners.value = false;
+  }
+}
+
 onMounted(() => {
   void loadUsers();
-  void loadBanner();
+  void loadBanners();
 });
 </script>
 
@@ -1192,6 +1276,12 @@ onMounted(() => {
   color: #94a3b8;
 }
 
+.banners-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .published-card {
   border: 1px solid #e5e7eb;
   border-radius: 14px;
@@ -1200,6 +1290,14 @@ onMounted(() => {
 }
 
 .published-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.published-badges {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1289,54 +1387,42 @@ onMounted(() => {
   padding: 4px 11px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.3);
   font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   margin-bottom: 8px;
 }
 
 .hero-title {
   display: block;
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 800;
   line-height: 1.25;
-  letter-spacing: -0.01em;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
 }
 
 .hero-desc {
   margin: 6px 0 0;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.45;
   color: rgba(255, 255, 255, 0.94);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
 }
 
 .hero-url {
-  display: inline-block;
+  display: block;
   margin-top: 8px;
-  padding: 3px 9px;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  font-size: 11px;
-  color: #e2e8f0;
-  word-break: break-all;
+  font-size: 12px;
+  color: rgba(226, 232, 240, 0.85);
 }
 
 .hero-right {
   display: flex;
   align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  z-index: 2;
 }
 
 .hero-cta {
-  padding: 11px 18px;
+  padding: 10px 16px;
   border-radius: 11px;
   background: #ffffff;
   color: #0f172a;
@@ -1344,21 +1430,24 @@ onMounted(() => {
   font-weight: 800;
   text-decoration: none;
   white-space: nowrap;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
-  transition: transform 0.2s ease, background-color 0.2s ease;
 }
 
-.hero-cta:hover {
-  transform: translateY(-1px) scale(1.02);
-  background: #eff6ff;
+.empty-box {
+  padding: 16px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  color: #64748b;
+  font-size: 13px;
+  text-align: center;
 }
 
 .alert {
   padding: 10px 14px;
   border-radius: 10px;
   font-size: 13px;
-  font-weight: 500;
-  margin: 0 0 14px;
+  font-weight: 600;
+  margin-bottom: 12px;
 }
 
 .alert.success {
@@ -1373,23 +1462,9 @@ onMounted(() => {
   border: 1px solid #fecaca;
 }
 
-.empty-box {
-  padding: 22px 16px;
-  text-align: center;
-  color: #64748b;
-  font-size: 13px;
-  background: #f8fafc;
-  border: 1px dashed #cbd5e1;
-  border-radius: 12px;
-}
-
-@media (max-width: 640px) {
+@media (max-width: 680px) {
   .banner-form {
     grid-template-columns: 1fr;
-  }
-
-  .hero-title {
-    font-size: 17px;
   }
 }
 </style>
