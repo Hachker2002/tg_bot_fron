@@ -12,13 +12,20 @@
       <nav class="nav" @click="closeMobileMenu">
         <router-link to="/" class="nav-item">Boshqaruv paneli</router-link>
         <router-link to="/tasks" class="nav-item">E'lonlar</router-link>
-<!--        <router-link to="/telegram" class="nav-item">Telegram ulash</router-link>-->
+        <!-- <router-link to="/telegram" class="nav-item">Telegram ulash</router-link> -->
         <router-link
             v-if="auth.state.user?.role === 'admin'"
             to="/admin"
             class="nav-item"
         >
           Admin panel
+        </router-link>
+        <router-link
+            v-if="auth.state.user?.role === 'admin'"
+            to="/admin/stats-promo"
+            class="nav-item"
+        >
+          Statistika va reklama
         </router-link>
       </nav>
     </aside>
@@ -212,10 +219,11 @@ function handleLogout() {
 }
 
 .content {
-
   width: 100%;
   max-width: 1100px;
   margin: 0 auto;
+  padding: 16px;
+  box-sizing: border-box;
 }
 
 .backdrop {
@@ -249,9 +257,11 @@ function handleLogout() {
   .sidebar.open {
     transform: translateX(0);
   }
-.role{
-  display: none;
-}
+
+  .role {
+    display: none;
+  }
+
   .backdrop {
     display: block;
     position: fixed;
@@ -259,7 +269,5 @@ function handleLogout() {
     background: rgba(0, 0, 0, 0.45);
     z-index: 20;
   }
-
-
 }
 </style>

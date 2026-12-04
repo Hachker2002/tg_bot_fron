@@ -21,6 +21,12 @@ const router = createRouter({
                     component: () => import("../admin/AdminView.vue"),
                     meta: { requiresAuth: true, requiresAdmin: true },
                 },
+                {
+                    path: "admin/stats-promo",
+                    name: "admin-stats-promo",
+                    component: () => import("../admin/AdminPaidStatsBanner.vue"),
+                    meta: { requiresAuth: true, requiresAdmin: true },
+                },
             ],
         },
     ],

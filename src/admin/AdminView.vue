@@ -112,12 +112,12 @@
       </div>
     </div>
 
-    <!-- 2. Foydalanuvchilar tariflari -->
+    <!-- 2. Foydalanuvchilar tariflari va boshqaruvi -->
     <div class="admin-card">
       <div class="admin-head">
         <div>
           <h2>Foydalanuvchilar tariflari</h2>
-          <p class="sub">Foydalanuvchilarning obuna tarifini (FREE, PRO, ULTRA) boshqaring</p>
+          <p class="sub">Foydalanuvchilarning obuna tarifini (FREE, PRO, ULTRA) boshqaring yoki foydalanuvchini o'chiring</p>
         </div>
 
         <div class="head-tools">
@@ -151,7 +151,7 @@
             <th>Foydalanuvchi</th>
             <th>Rol</th>
             <th>Joriy tarif</th>
-            <th class="th-right">Tarifni o'zgartirish</th>
+            <th class="th-right">Boshqarish</th>
           </tr>
           </thead>
           <tbody>
@@ -169,21 +169,41 @@
               <span class="role-badge">{{ formatRole(u.role) }}</span>
             </td>
             <td>
-              <span class="plan-badge" :class="`plan-${normalizePlan(u.plan)}`">
-                {{ normalizePlan(u.plan).toUpperCase() }}
-              </span>
+                <span class="plan-badge" :class="`plan-${normalizePlan(u.plan)}`">
+                  {{ normalizePlan(u.plan).toUpperCase() }}
+                </span>
             </td>
             <td class="td-right">
-              <select
-                  class="plan-select"
-                  :value="normalizePlan(u.plan)"
-                  :disabled="savingId === String(u._id || u.id)"
-                  @change="onPlanChange(String(u._id || u.id), ($event.target as HTMLSelectElement).value)"
-              >
-                <option value="free">FREE</option>
-                <option value="pro">PRO</option>
-                <option value="ultra">ULTRA</option>
-              </select>
+              <div class="action-group">
+                <select
+                    class="plan-select"
+                    :value="normalizePlan(u.plan)"
+                    :disabled="savingId === String(u._id || u.id)"
+                    @change="onPlanChange(String(u._id || u.id), ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="free">FREE</option>
+                  <option value="pro">PRO</option>
+                  <option value="ultra">ULTRA</option>
+                </select>
+
+                <button
+                    type="button"
+                    class="btn-danger-outline"
+                    :disabled="savingId === String(u._id || u.id) || normalizePlan(u.plan) === 'free'"
+                    @click="deleteUserPlan(String(u._id || u.id), u.email || u.name || 'foydalanuvchi')"
+                >
+                  Tarifni o'chirish
+                </button>
+
+                <button
+                    type="button"
+                    class="btn-danger-solid"
+                    :disabled="savingId === String(u._id || u.id)"
+                    @click="deleteUserAccount(String(u._id || u.id), u.email || u.name || 'foydalanuvchi')"
+                >
+                  {{ savingId === String(u._id || u.id) ? "..." : "O'chirish" }}
+                </button>
+              </div>
             </td>
           </tr>
           </tbody>
@@ -387,6 +407,51 @@ async function onPlanChange(userId: string, newPlan: string) {
   }
 }
 
+async function deleteUserPlan(userId: string, label: string) {
+  const confirmed = window.confirm(
+      `"${label}" foydalanuvchisining tarifini o'chirib, FREE holatiga qaytarmoqchimisiz?`
+  );
+  if (!confirmed) return;
+
+  savingId.value = userId;
+  msg.value = "";
+  errMsg.value = "";
+  try {
+    const res = await apiRequest<any>(`/api/admin/users/${userId}/plan`, {
+      method: "DELETE",
+    });
+    const target = users.value.find((x) => String(x._id || x.id) === userId);
+    if (target) target.plan = "free";
+    msg.value = res?.message || `"${label}" tarifi o'chirildi va FREE holatiga qaytarildi.`;
+  } catch (e: any) {
+    errMsg.value = e?.message || "Tarifni o'chirishda xato";
+  } finally {
+    savingId.value = null;
+  }
+}
+
+async function deleteUserAccount(userId: string, label: string) {
+  const confirmed = window.confirm(
+      `DIQQAT! "${label}" foydalanuvchisini bazadan butunlay o'chirmoqchimisiz? Bu amalni ortga qaytarib bo'lmaydi.`
+  );
+  if (!confirmed) return;
+
+  savingId.value = userId;
+  msg.value = "";
+  errMsg.value = "";
+  try {
+    const res = await apiRequest<any>(`/api/admin/users/${userId}`, {
+      method: "DELETE",
+    });
+    users.value = users.value.filter((x) => String(x._id || x.id) !== userId);
+    msg.value = res?.message || `"${label}" foydalanuvchisi bazadan o'chirildi.`;
+  } catch (e: any) {
+    errMsg.value = e?.message || "Foydalanuvchini o'chirishda xato";
+  } finally {
+    savingId.value = null;
+  }
+}
+
 onMounted(() => {
   void loadTariffs();
   void loadUsers();
@@ -398,6 +463,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  padding-top: 15px;
 }
 
 .admin-card {
@@ -544,6 +610,57 @@ onMounted(() => {
 
 .btn-secondary:disabled {
   opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.action-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-danger-outline {
+  padding: 7px 11px;
+  border: 1px solid #fecaca;
+  border-radius: 9px;
+  background: #fef2f2;
+  color: #dc2626;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #f87171;
+}
+
+.btn-danger-outline:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-danger-solid {
+  padding: 7px 11px;
+  border: 1px solid #dc2626;
+  border-radius: 9px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.btn-danger-solid:disabled {
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
