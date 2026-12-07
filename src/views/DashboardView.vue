@@ -482,7 +482,6 @@
 </template>
 
 
-
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
 import PromoBannerBar from "../components/PromoBannerBar.vue";
@@ -631,6 +630,19 @@ function onInitialImageLoad() {
   scrollStreamsToBottom();
 }
 
+function appendMediaAuthToken(url: string): string {
+  if (!url || url.startsWith("data:") || url.startsWith("blob:")) return url;
+  const rawToken =
+      localStorage.getItem("token") ||
+      localStorage.getItem("accessToken") ||
+      localStorage.getItem("auth_token") ||
+      "";
+  const token = String(rawToken).trim();
+  if (!token || url.includes("token=")) return url;
+  const joiner = url.includes("?") ? "&" : "?";
+  return `${url}${joiner}token=${encodeURIComponent(token)}`;
+}
+
 function resolveMediaUrl(raw?: string, dialogId?: string, msgId?: string): string {
   const val = String(raw || "").trim();
 
@@ -642,17 +654,19 @@ function resolveMediaUrl(raw?: string, dialogId?: string, msgId?: string): strin
       return `data:image/jpeg;base64,${val}`;
     }
     if (val.startsWith("http://") || val.startsWith("https://")) {
-      return val;
+      return appendMediaAuthToken(val);
     }
     const clean = val.replace(/\\/g, "/").replace(/^\/+/, "");
     if (clean.startsWith("api/") || clean.startsWith("uploads/")) {
-      return `${API_BASE}/${clean}`;
+      return appendMediaAuthToken(`${API_BASE}/${clean}`);
     }
-    return `${API_BASE}/uploads/${clean}`;
+    return appendMediaAuthToken(`${API_BASE}/uploads/${clean}`);
   }
 
   if (dialogId && msgId) {
-    return `${API_BASE}/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages/${encodeURIComponent(msgId)}/media`;
+    return appendMediaAuthToken(
+        `${API_BASE}/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages/${encodeURIComponent(msgId)}/media`
+    );
   }
 
   return "";
@@ -1232,7 +1246,6 @@ onMounted(() => {
   void checkStatus();
 });
 </script>
-
 
 
 <style scoped>
