@@ -6,7 +6,7 @@
     <aside class="sidebar" :class="{ open: menuOpen }">
       <div class="sidebar-top">
         <div class="sidebar-header">
-          <div class="brand">TG Poster SaaS</div>
+          <div class="brand">Vikup elon</div>
           <button class="close-btn" @click="menuOpen = false" aria-label="Yopish">✕</button>
         </div>
       </div>
