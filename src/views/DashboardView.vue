@@ -110,7 +110,7 @@
         </form>
       </div>
 
-      <!-- ULANGANDAN KEYIN: AKKAUNT ULANDI + BANNER PASTDA + DIALOGLAR -->
+      <!-- ULANGANDAN KEYIN: AKKAUNT ULANDI + DIALOGLAR -->
       <div v-else class="dialogs-section">
         <div class="card toolbar-card">
           <div class="toolbar-top">
@@ -160,8 +160,6 @@
             </div>
           </div>
         </div>
-
-
 
         <p v-if="errorMsg" class="error">{{ errorMsg }}</p>
 
@@ -261,6 +259,7 @@
                             :src="msg.mediaUrl"
                             :alt="msg.text || 'Rasm'"
                             class="tg-img"
+                            loading="lazy"
                             @load="onInitialImageLoad"
                             @error="msg.mediaFailed = true"
                         />
@@ -269,15 +268,51 @@
                         </div>
                       </div>
 
+                      <div v-else-if="msg.type === 'gif'" class="tg-media-wrap">
+                        <video
+                            v-if="msg.mediaUrl && !msg.mediaFailed"
+                            :src="msg.mediaUrl"
+                            class="tg-video tg-gif"
+                            autoplay
+                            loop
+                            muted
+                            playsinline
+                            @loadeddata="onInitialImageLoad"
+                            @error="msg.mediaFailed = true"
+                        />
+                        <div v-else class="tg-media-placeholder">
+                          GIF ({{ msg.fileName || "animation.gif" }})
+                        </div>
+                      </div>
+
                       <div v-else-if="msg.type === 'video'" class="tg-media-wrap">
                         <video
-                            v-if="msg.mediaUrl"
+                            v-if="msg.mediaUrl && !msg.mediaFailed"
                             :src="msg.mediaUrl"
                             controls
+                            preload="metadata"
+                            playsinline
                             class="tg-video"
+                            @loadedmetadata="onInitialImageLoad"
+                            @error="msg.mediaFailed = true"
                         />
                         <div v-else class="tg-media-placeholder">
                           Video ({{ msg.fileName || "video.mp4" }})
+                        </div>
+                      </div>
+
+                      <div v-else-if="msg.type === 'file'" class="tg-media-wrap">
+                        <a
+                            v-if="msg.mediaUrl"
+                            :href="msg.mediaUrl"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="tg-file-link"
+                        >
+                          {{ msg.fileName || "Faylni ochish" }}
+                        </a>
+                        <div v-else class="tg-media-placeholder">
+                          Fayl ({{ msg.fileName || "attachment" }})
                         </div>
                       </div>
 
@@ -365,6 +400,7 @@
                         :src="msg.mediaUrl"
                         :alt="msg.text || 'Rasm'"
                         class="tg-img"
+                        loading="lazy"
                         @load="onInitialImageLoad"
                         @error="msg.mediaFailed = true"
                     />
@@ -373,15 +409,51 @@
                     </div>
                   </div>
 
+                  <div v-else-if="msg.type === 'gif'" class="tg-media-wrap">
+                    <video
+                        v-if="msg.mediaUrl && !msg.mediaFailed"
+                        :src="msg.mediaUrl"
+                        class="tg-video tg-gif"
+                        autoplay
+                        loop
+                        muted
+                        playsinline
+                        @loadeddata="onInitialImageLoad"
+                        @error="msg.mediaFailed = true"
+                    />
+                    <div v-else class="tg-media-placeholder">
+                      GIF ({{ msg.fileName || "animation.gif" }})
+                    </div>
+                  </div>
+
                   <div v-else-if="msg.type === 'video'" class="tg-media-wrap">
                     <video
-                        v-if="msg.mediaUrl"
+                        v-if="msg.mediaUrl && !msg.mediaFailed"
                         :src="msg.mediaUrl"
                         controls
+                        preload="metadata"
+                        playsinline
                         class="tg-video"
+                        @loadedmetadata="onInitialImageLoad"
+                        @error="msg.mediaFailed = true"
                     />
                     <div v-else class="tg-media-placeholder">
                       Video ({{ msg.fileName || "video.mp4" }})
+                    </div>
+                  </div>
+
+                  <div v-else-if="msg.type === 'file'" class="tg-media-wrap">
+                    <a
+                        v-if="msg.mediaUrl"
+                        :href="msg.mediaUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="tg-file-link"
+                    >
+                      {{ msg.fileName || "Faylni ochish" }}
+                    </a>
+                    <div v-else class="tg-media-placeholder">
+                      Fayl ({{ msg.fileName || "attachment" }})
                     </div>
                   </div>
 
@@ -409,6 +481,8 @@
   </div>
 </template>
 
+
+
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
 import PromoBannerBar from "../components/PromoBannerBar.vue";
@@ -423,11 +497,12 @@ import {
   type TelegramDialog,
 } from "../api/telegram";
 
-type MessageKind = "text" | "image" | "video";
+type MessageKind = "text" | "image" | "gif" | "video" | "file";
 
 interface ChatMessageItem {
   id: string;
   type: MessageKind;
+  mimeType?: string;
   text: string;
   mediaUrl?: string;
   fileName?: string;
@@ -449,7 +524,7 @@ export interface StoredCopiedAd {
   readyToSend: boolean;
 }
 
-const MESSAGES_BATCH_LIMIT = 25;
+const MESSAGES_BATCH_LIMIT = 15;
 const MAX_RENDERED_MESSAGES = 120;
 const COPIED_ADS_KEY = "tg_poster_copied_ads_v1";
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
@@ -585,20 +660,57 @@ function resolveMediaUrl(raw?: string, dialogId?: string, msgId?: string): strin
 
 function detectMessageType(raw: Record<string, unknown>): MessageKind {
   const t = String(raw.type || raw.mediaType || raw.kind || "").toLowerCase();
-  if (t.includes("video") || raw.video || raw.videoUrl) return "video";
+  const mime = String(raw.mimeType || "").toLowerCase();
+  const fileName = String(raw.fileName || "").toLowerCase();
+
   if (
+      t === "gif" ||
+      t.includes("gif") ||
+      Boolean(raw.isGif) ||
+      Boolean(raw.animated) ||
+      mime === "image/gif" ||
+      fileName.endsWith(".gif")
+  ) {
+    return "gif";
+  }
+
+  if (
+      t === "video" ||
+      t.includes("video") ||
+      Boolean(raw.video) ||
+      Boolean(raw.videoUrl) ||
+      mime.startsWith("video/")
+  ) {
+    return "video";
+  }
+
+  if (
+      t === "image" ||
+      t === "photo" ||
       t.includes("photo") ||
       t.includes("image") ||
       t.includes("img") ||
-      raw.photo ||
-      raw.image ||
-      raw.imageUrl ||
-      raw.photoUrl ||
-      raw.hasPhoto ||
-      raw.hasMedia
+      Boolean(raw.photo) ||
+      Boolean(raw.image) ||
+      Boolean(raw.imageUrl) ||
+      Boolean(raw.photoUrl) ||
+      Boolean(raw.hasPhoto) ||
+      Boolean(raw.hasMedia) ||
+      mime.startsWith("image/")
   ) {
     return "image";
   }
+
+  if (
+      t === "file" ||
+      t.includes("file") ||
+      t.includes("document") ||
+      Boolean(raw.document) ||
+      Boolean(raw.fileName)
+  ) {
+    return "file";
+  }
+
   return "text";
 }
 
@@ -606,6 +718,7 @@ function mapMessage(m: unknown, idx: number, dialogId: string): ChatMessageItem 
   const item = (m || {}) as Record<string, unknown>;
   const type = detectMessageType(item);
   const msgId = String(item.id ?? item._id ?? item.messageId ?? `${dialogId}_msg_${idx}`);
+  const mimeType = item.mimeType ? String(item.mimeType) : undefined;
 
   const rawMedia =
       item.mediaUrl ||
@@ -620,23 +733,55 @@ function mapMessage(m: unknown, idx: number, dialogId: string): ChatMessageItem 
       "";
 
   const hasExplicitMediaField = Boolean(
-      rawMedia || item.hasPhoto || item.hasMedia || item.photo || item.image || item.video
+      rawMedia ||
+      item.hasPhoto ||
+      item.hasMedia ||
+      item.photo ||
+      item.image ||
+      item.video ||
+      item.document ||
+      type === "gif" ||
+      type === "video" ||
+      type === "file"
   );
+
   const mediaUrl = hasExplicitMediaField
-      ? resolveMediaUrl(String(rawMedia || ""), dialogId, item.id || item.messageId ? msgId : undefined)
+      ? resolveMediaUrl(
+          String(rawMedia || ""),
+          dialogId,
+          item.id || item.messageId ? msgId : undefined
+      )
       : "";
 
   const text = String(item.text ?? item.message ?? item.caption ?? "").trim();
+  const defaultFileName =
+      type === "gif"
+          ? "animation.gif"
+          : type === "video"
+              ? "video.mp4"
+              : type === "image"
+                  ? "photo.jpg"
+                  : type === "file"
+                      ? "attachment"
+                      : "";
 
   return {
     id: msgId,
     type,
-    text: text || (type === "image" ? "Rasm xabari" : type === "video" ? "Video xabari" : ""),
+    mimeType,
+    text:
+        text ||
+        (type === "image"
+            ? "Rasm xabari"
+            : type === "gif"
+                ? "GIF animatsiya"
+                : type === "video"
+                    ? "Video xabari"
+                    : type === "file"
+                        ? "Fayl xabari"
+                        : ""),
     mediaUrl,
-    fileName:
-        String(
-            item.fileName || (type === "video" ? "video.mp4" : type === "image" ? "photo.jpg" : "")
-        ) || undefined,
+    fileName: String(item.fileName || defaultFileName) || undefined,
     time: String(item.time || item.date || item.createdAt || "Bugun"),
     outgoing: Boolean(item.outgoing ?? item.isOutgoing ?? item.fromMe ?? false),
     mediaFailed: false,
@@ -727,6 +872,180 @@ function resetAllTelegramState() {
   searchQuery.value = "";
   activeFilter.value = "all";
   errorMsg.value = "";
+}
+
+function closeChatDrawer() {
+  selectedDialog.value = null;
+  messages.value = [];
+  messagesError.value = "";
+  loadingMessages.value = false;
+  loadingOlderMessages.value = false;
+  initialBottomLock.value = false;
+}
+
+async function fetchMessagesBatch(
+    dialogId: string,
+    options: { limit?: number; beforeId?: string; offset?: number; username?: string } = {}
+): Promise<{ items: ChatMessageItem[]; hasMore: boolean; usedFallback: boolean }> {
+  const limit = options.limit ?? MESSAGES_BATCH_LIMIT;
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (options.beforeId) params.set("beforeId", options.beforeId);
+  if (typeof options.offset === "number") params.set("offset", String(options.offset));
+  if (options.username) params.set("username", options.username);
+
+  try {
+    const res = await apiRequest<unknown>(
+        `/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages?${params.toString()}`
+    ).catch(async () => {
+      return await apiRequest<unknown>("/api/broadcast/messages", {
+        method: "POST",
+        body: JSON.stringify({
+          dialogId,
+          peerId: dialogId,
+          username: options.username,
+          limit,
+          beforeId: options.beforeId,
+          offset: options.offset,
+        }),
+      });
+    });
+
+    const payload = (res || {}) as Record<string, unknown>;
+    const rawList: unknown[] = Array.isArray(res)
+        ? res
+        : Array.isArray(payload.messages)
+            ? payload.messages
+            : Array.isArray(payload.items)
+                ? payload.items
+                : Array.isArray(payload.data)
+                    ? payload.data
+                    : [];
+
+    const mapped = rawList.map((m, idx) => mapMessage(m, idx, dialogId));
+    const apiHasMore =
+        typeof payload.hasMore === "boolean"
+            ? payload.hasMore
+            : rawList.length >= limit;
+
+    return {
+      items: mapped,
+      hasMore: apiHasMore,
+      usedFallback: false,
+    };
+  } catch {
+    return {
+      items: [],
+      hasMore: false,
+      usedFallback: true,
+    };
+  }
+}
+
+async function openChatDrawer(dialog: TelegramDialog) {
+  if (selectedDialog.value?.id === dialog.id) {
+    closeChatDrawer();
+    return;
+  }
+
+  selectedDialog.value = dialog;
+  loadingMessages.value = true;
+  loadingOlderMessages.value = false;
+  hasMoreMessages.value = false;
+  messagesError.value = "";
+  messages.value = [];
+  initialBottomLock.value = true;
+
+  const dialogId = String(dialog.id);
+  const dialogTitle = dialog.title || dialogId;
+  const username = dialog.username ? String(dialog.username) : undefined;
+
+  const result = await fetchMessagesBatch(dialogId, {
+    limit: MESSAGES_BATCH_LIMIT,
+    username,
+  });
+
+  if (result.items.length > 0) {
+    messages.value = result.items;
+    hasMoreMessages.value = result.hasMore;
+  } else {
+    messages.value = buildFallbackMessages(dialogId, dialogTitle);
+    hasMoreMessages.value = false;
+  }
+
+  loadingMessages.value = false;
+
+  await nextTick();
+  scrollStreamsToBottom();
+
+  requestAnimationFrame(() => {
+    scrollStreamsToBottom();
+    setTimeout(() => {
+      scrollStreamsToBottom();
+      initialBottomLock.value = false;
+    }, 250);
+  });
+}
+
+async function loadOlderMessages(streamEl: HTMLElement) {
+  if (
+      !selectedDialog.value ||
+      loadingMessages.value ||
+      loadingOlderMessages.value ||
+      !hasMoreMessages.value ||
+      messages.value.length === 0
+  ) {
+    return;
+  }
+
+  const dialogId = String(selectedDialog.value.id);
+  const username = selectedDialog.value.username
+      ? String(selectedDialog.value.username)
+      : undefined;
+  const oldestMsg = messages.value[0];
+  const prevScrollHeight = streamEl.scrollHeight;
+
+  loadingOlderMessages.value = true;
+  try {
+    const result = await fetchMessagesBatch(dialogId, {
+      limit: MESSAGES_BATCH_LIMIT,
+      beforeId: oldestMsg.id,
+      offset: messages.value.length,
+      username,
+    });
+
+    if (result.usedFallback) {
+      return;
+    }
+
+    const existingIds = new Set(messages.value.map((m) => m.id));
+    const uniqueOlder = result.items.filter((m) => !existingIds.has(m.id));
+
+    if (uniqueOlder.length === 0) {
+      hasMoreMessages.value = false;
+      return;
+    }
+
+    const merged = [...uniqueOlder, ...messages.value];
+    messages.value =
+        merged.length > MAX_RENDERED_MESSAGES
+            ? merged.slice(0, MAX_RENDERED_MESSAGES)
+            : merged;
+    hasMoreMessages.value = result.hasMore;
+
+    await nextTick();
+    const newScrollHeight = streamEl.scrollHeight;
+    streamEl.scrollTop = Math.max(0, newScrollHeight - prevScrollHeight);
+  } finally {
+    loadingOlderMessages.value = false;
+  }
+}
+
+function onMessagesScroll(event: Event) {
+  const el = event.target as HTMLElement | null;
+  if (!el) return;
+  if (el.scrollTop <= 60) {
+    void loadOlderMessages(el);
+  }
 }
 
 async function checkStatus() {
@@ -856,202 +1175,7 @@ async function loadDialogs() {
   }
 }
 
-async function fetchMessagesBatch(
-    dialogId: string,
-    options: { limit?: number; beforeId?: string; offset?: number; username?: string } = {}
-): Promise<{ items: ChatMessageItem[]; hasMore: boolean; usedFallback: boolean }> {
-  const limit = options.limit ?? MESSAGES_BATCH_LIMIT;
-  const params = new URLSearchParams({ limit: String(limit) });
-  if (options.beforeId) params.set("beforeId", options.beforeId);
-  if (typeof options.offset === "number") params.set("offset", String(options.offset));
-  if (options.username) params.set("username", options.username);
-
-  try {
-    const res = await apiRequest<unknown>(
-        `/api/telegram/dialogs/${encodeURIComponent(dialogId)}/messages?${params.toString()}`
-    );
-
-    const payload = (res || {}) as Record<string, unknown>;
-    const rawList: unknown[] = Array.isArray(res)
-        ? res
-        : Array.isArray(payload.messages)
-            ? payload.messages
-            : Array.isArray(payload.items)
-                ? payload.items
-                : Array.isArray(payload.data)
-                    ? payload.data
-                    : [];
-
-    const mapped = rawList.map((m, idx) => mapMessage(m, idx, dialogId));
-    const apiHasMore =
-        typeof payload.hasMore === "boolean"
-            ? payload.hasMore
-            : rawList.length >= limit;
-
-    return {
-      items: mapped,
-      hasMore: apiHasMore,
-      usedFallback: false,
-    };
-  } catch {
-    return {
-      items: [],
-      hasMore: false,
-      usedFallback: true,
-    };
-  }
-}
-
-function closeChatDrawer() {
-  selectedDialog.value = null;
-  messages.value = [];
-  messagesError.value = "";
-  hasMoreMessages.value = true;
-}
-
-async function openChatDrawer(dialog: TelegramDialog) {
-  if (selectedDialog.value?.id === dialog.id) {
-    closeChatDrawer();
-    return;
-  }
-
-  selectedDialog.value = dialog;
-  loadingMessages.value = true;
-  loadingOlderMessages.value = false;
-  hasMoreMessages.value = false;
-  messagesError.value = "";
-  messages.value = [];
-  initialBottomLock.value = true;
-
-  const dialogId = String(dialog.id);
-  const dialogTitle = dialog.title || dialogId;
-  const username = dialog.username ? String(dialog.username) : undefined;
-
-  const result = await fetchMessagesBatch(dialogId, {
-    limit: MESSAGES_BATCH_LIMIT,
-    username,
-  });
-
-  if (result.items.length > 0) {
-    messages.value = result.items;
-    hasMoreMessages.value = result.hasMore;
-  } else {
-    messages.value = buildFallbackMessages(dialogId, dialogTitle);
-    hasMoreMessages.value = false;
-  }
-
-  loadingMessages.value = false;
-
-  await nextTick();
-  scrollStreamsToBottom();
-
-  requestAnimationFrame(() => {
-    scrollStreamsToBottom();
-    setTimeout(() => {
-      scrollStreamsToBottom();
-      initialBottomLock.value = false;
-    }, 250);
-  });
-}
-
-async function loadOlderMessages(streamEl: HTMLElement) {
-  if (
-      !selectedDialog.value ||
-      loadingMessages.value ||
-      loadingOlderMessages.value ||
-      !hasMoreMessages.value ||
-      messages.value.length === 0
-  ) {
-    return;
-  }
-
-  const dialogId = String(selectedDialog.value.id);
-  const username = selectedDialog.value.username
-      ? String(selectedDialog.value.username)
-      : undefined;
-  const oldestMsg = messages.value[0];
-  const prevScrollHeight = streamEl.scrollHeight;
-
-  loadingOlderMessages.value = true;
-  try {
-    const result = await fetchMessagesBatch(dialogId, {
-      limit: MESSAGES_BATCH_LIMIT,
-      beforeId: oldestMsg.id,
-      offset: messages.value.length,
-      username,
-    });
-
-    if (result.usedFallback) {
-      return;
-    }
-
-    const existingIds = new Set(messages.value.map((m) => m.id));
-    const uniqueOlder = result.items.filter((m) => !existingIds.has(m.id));
-
-    if (uniqueOlder.length === 0) {
-      hasMoreMessages.value = false;
-      return;
-    }
-
-    const merged = [...uniqueOlder, ...messages.value];
-    messages.value =
-        merged.length > MAX_RENDERED_MESSAGES
-            ? merged.slice(0, MAX_RENDERED_MESSAGES)
-            : merged;
-    hasMoreMessages.value = result.hasMore;
-
-    await nextTick();
-    const newScrollHeight = streamEl.scrollHeight;
-    streamEl.scrollTop = Math.max(0, newScrollHeight - prevScrollHeight);
-  } finally {
-    loadingOlderMessages.value = false;
-  }
-}
-
-function onMessagesScroll(event: Event) {
-  const el = event.target as HTMLElement | null;
-  if (!el) return;
-  if (el.scrollTop <= 40) {
-    void loadOlderMessages(el);
-  }
-}
-
-function copyMessageToStorage(msg: ChatMessageItem) {
-  const dialog = selectedDialog.value;
-  const textToCopy = (msg.text || "").trim();
-
-  if (textToCopy && navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(textToCopy).catch(() => {});
-  }
-
-  const nextItem: StoredCopiedAd = {
-    id: msg.id,
-    type: msg.type,
-    text: textToCopy,
-    mediaUrl: msg.mediaUrl,
-    fileName: msg.fileName,
-    sourceId: dialog ? String(dialog.id) : "",
-    sourceTitle: dialog?.title || (dialog ? String(dialog.id) : "Telegram"),
-    copiedAt: new Date().toISOString(),
-    status: "Tayyor",
-    readyToSend: true,
-  };
-
-  const filtered = copiedAds.value.filter((item) => item.id !== msg.id);
-  const updated = [nextItem, ...filtered];
-  copiedAds.value = updated;
-  writeCopiedAdsToStorage(updated);
-
-  recentlyCopiedId.value = msg.id;
-  setTimeout(() => {
-    if (recentlyCopiedId.value === msg.id) {
-      recentlyCopiedId.value = null;
-    }
-  }, 1500);
-}
-
 async function onDisconnectTelegram() {
-  if (disconnecting.value) return;
   disconnecting.value = true;
   errorMsg.value = "";
   try {
@@ -1059,16 +1183,57 @@ async function onDisconnectTelegram() {
     resetAllTelegramState();
   } catch (err) {
     errorMsg.value =
-        err instanceof Error ? err.message : "Telegramdan chiqishda xatolik";
+        err instanceof Error ? err.message : "Akkauntdan chiqishda xatolik";
   } finally {
     disconnecting.value = false;
   }
 }
 
+async function copyMessageToStorage(msg: ChatMessageItem) {
+  if (!selectedDialog.value) return;
+  const cleanText = msg.text && !msg.text.startsWith("data:image/") ? msg.text.trim() : "";
+  const textToCopy = cleanText || (msg.type === "text" ? "" : msg.fileName || "");
+  if (textToCopy && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(textToCopy).catch(() => {});
+  }
+  recentlyCopiedId.value = msg.id;
+  setTimeout(() => {
+    if (recentlyCopiedId.value === msg.id) {
+      recentlyCopiedId.value = null;
+    }
+  }, 1400);
+
+  const entry: StoredCopiedAd = {
+    id: msg.id,
+    type: msg.type,
+    text: cleanText,
+    mediaUrl: msg.mediaUrl,
+    fileName: msg.fileName,
+    sourceId: String(selectedDialog.value.id),
+    sourceTitle: selectedDialog.value.title || String(selectedDialog.value.id),
+    copiedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    status: "Tayyor",
+    readyToSend: true,
+  };
+
+  const current = readCopiedAdsFromStorage();
+  const existingIdx = current.findIndex((i) => i.id === entry.id);
+  if (existingIdx >= 0) {
+    current[existingIdx] = entry;
+  } else {
+    current.unshift(entry);
+  }
+  copiedAds.value = current;
+  writeCopiedAdsToStorage(current);
+}
+
 onMounted(() => {
+  copiedAds.value = readCopiedAdsFromStorage();
   void checkStatus();
 });
 </script>
+
+
 
 <style scoped>
 .dashboard {
@@ -1303,7 +1468,7 @@ input[type="search"] {
 .dialogs-split-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: 16px;
   align-items: start;
 }
 
@@ -1323,6 +1488,8 @@ input[type="search"] {
   border-radius: 12px;
   padding: 14px;
   cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -1360,41 +1527,7 @@ input[type="search"] {
   background: #fef3c7;
   color: #b45309;
 }
-.dialogs-split-layout {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 16px;
-  align-items: stretch;
-}
 
-@media (min-width: 900px) {
-  .dialogs-split-layout.has-drawer {
-    grid-template-columns: minmax(320px, 1.15fr) minmax(360px, 1fr);
-    align-items: start;
-  }
-
-  .dialogs-split-layout.has-drawer .dialog-grid {
-    align-self: start;
-  }
-
-  .desktop-split-drawer {
-    position: sticky;
-    top: 16px;
-    /* Chap ustun bilan bir xil balandlikda ko'rinishi uchun */
-    height: 100%;
-    min-height: 420px;
-    max-height: calc(100vh - 140px);
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-  }
-
-  .desktop-split-drawer .tg-messages-stream {
-    flex: 1;
-    overflow-y: auto;
-    min-height: 0;
-  }
-}
 .type-badge.user {
   background: #dcfce7;
   color: #15803d;
@@ -1410,22 +1543,12 @@ input[type="search"] {
 
 .dialog-meta {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  color: #64748b;
-}
-.dialog-card {
-  min-width: 0;
-  overflow: hidden;
-}
-
-.dialog-meta {
-  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  font-size: 12px;
+  color: #64748b;
 }
 
 .dialog-meta span:last-child {
@@ -1434,6 +1557,7 @@ input[type="search"] {
   white-space: nowrap;
   max-width: 55%;
 }
+
 .tg-chat-drawer {
   background: #ffffff;
   border: 1px solid #e5e7eb;
@@ -1511,6 +1635,7 @@ input[type="search"] {
   gap: 10px;
   background: #f1f5f9;
   flex: 1;
+  min-height: 0;
 }
 
 .tg-older-indicator,
@@ -1560,16 +1685,40 @@ input[type="search"] {
 .tg-img {
   display: block;
   max-width: 100%;
-  max-height: 220px;
-  border-radius: 8px;
+  width: 260px;
+  max-height: 360px;
+  border-radius: 10px;
   object-fit: cover;
+  background: #000;
 }
 
 .tg-video {
   display: block;
   max-width: 100%;
-  max-height: 220px;
+  width: 260px;
+  max-height: 360px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: #000;
+}
+
+.tg-file-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
   border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  word-break: break-word;
+}
+
+.tg-file-link:hover {
+  background: #dbeafe;
 }
 
 .tg-media-placeholder {
@@ -1617,6 +1766,27 @@ input[type="search"] {
   background: #dcfce7;
   border-color: #86efac;
   color: #15803d;
+}
+
+@media (min-width: 900px) {
+  .dialogs-split-layout.has-drawer {
+    grid-template-columns: minmax(320px, 1.15fr) minmax(360px, 1fr);
+    align-items: start;
+  }
+
+  .dialogs-split-layout.has-drawer .dialog-grid {
+    align-self: start;
+  }
+
+  .desktop-split-drawer {
+    position: sticky;
+    top: 16px;
+    min-height: 420px;
+    max-height: calc(100vh - 140px);
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+  }
 }
 
 @media (max-width: 900px) {
