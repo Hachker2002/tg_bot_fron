@@ -1307,17 +1307,17 @@ onMounted(() => {
 .hero-banner {
   position: relative;
   margin-top: 12px;
-  min-height: 165px;
   border-radius: 16px;
   background: linear-gradient(125deg, #0f172a 0%, #1d4ed8 55%, #7c3aed 100%);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
   color: #ffffff;
   overflow: hidden;
   box-shadow: 0 14px 34px rgba(15, 23, 42, 0.24);
   border: 1px solid rgba(255, 255, 255, 0.22);
   transition: transform 0.25s ease, box-shadow 0.25s ease;
+  min-height: 350px;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
 }
 
 .hero-banner:hover {
@@ -1349,6 +1349,7 @@ onMounted(() => {
 
 .hero-banner:not(.has-bg-media) .hero-overlay {
   background: radial-gradient(circle at top right, rgba(255, 255, 255, 0.16), transparent 60%);
+
 }
 
 .hero-glow {

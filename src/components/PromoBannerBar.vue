@@ -249,9 +249,18 @@ onUnmounted(() => {
 
 /* Logotip / afisha rasmlari qirqilmasdan to'liq ko'rinishi uchun */
 .global-promo-banner.has-bg-media {
-  min-height: 280px;
-  background-size: contain;
+  position: relative;
+  margin-top: 12px;
+  border-radius: 16px;
+  background: linear-gradient(125deg, #0f172a 0%, #1d4ed8 55%, #7c3aed 100%);
+  color: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+  min-height: 350px;
   background-position: center;
+  background-size: 100% 100%;
   background-repeat: no-repeat;
 
 }
