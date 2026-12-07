@@ -36,7 +36,7 @@
       <header class="topbar">
         <div class="left-top">
           <button class="menu-btn" @click="menuOpen = true" aria-label="Menyu">☰</button>
-          <span class="mobile-title">TG Poster</span>
+          <span class="mobile-title">Vikup elon</span>
         </div>
 
         <div class="right-top">

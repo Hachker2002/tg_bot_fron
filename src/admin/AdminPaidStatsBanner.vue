@@ -625,7 +625,7 @@ function onBannerFileChange(e: Event) {
 
   bannerErrMsg.value = "";
 
-  const maxBytes = 4 * 1024 * 1024;
+  const maxBytes = 7 * 1024 * 1024;
   if (file.size > maxBytes) {
     bannerErrMsg.value =
         "Fayl hajmi 4 MB dan katta. Serverda saqlanish uchun kichikroq fayl yoki tashqi URL ishlating.";
