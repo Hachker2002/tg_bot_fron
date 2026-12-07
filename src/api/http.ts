@@ -1,4 +1,4 @@
-const FALLBACK_API_URL = "https://adjusted-outer-consciousness-voted.trycloudflare.com";
+const FALLBACK_API_URL = "https://mpeg-skiing-bat-cat.trycloudflare.com";
 
 const rawApiUrl = String(import.meta.env.VITE_API_URL || "")
     .replace(/^VITE_API_URL=/i, "")
